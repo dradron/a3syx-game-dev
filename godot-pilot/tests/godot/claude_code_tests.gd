@@ -142,6 +142,36 @@ func run(p: EditorPlugin) -> void:
 	var star_reply: String = str(dock.agent.history[-1].content[0].get("text", "")) if dock.agent.history.size() > 1 else ""
 	check(not star_reply.to_lower().contains("reload"), "no 'reload the project' instructions", star_reply)
 
+	print("\n-- 'commit the updates' makes a real commit")
+	var root_dir := ProjectSettings.globalize_path("res://")
+	var git_out: Array = []
+	OS.execute("git", ["-C", root_dir, "init", "-q", "-b", "main"], git_out, true)
+	OS.execute("git", ["-C", root_dir, "config", "user.name", "GodotPilot Test"], git_out, true)
+	OS.execute("git", ["-C", root_dir, "config", "user.email", "test@example.com"], git_out, true)
+	FileAccess.open("res://.gitignore", FileAccess.WRITE).store_string(".godot/\n")
+	dock._new_chat()
+	dock._send("commit the updates")
+	await tree.process_frame
+	await _wait_idle(dock, 180000)
+	git_out.clear()
+	OS.execute("git", ["-C", root_dir, "log", "--oneline"], git_out, true)
+	var log_text := "\n".join(PackedStringArray(git_out)).strip_edges()
+	check(log_text != "" and not log_text.contains("does not have any commits"), "a commit was made", log_text)
+	var commit_reply: String = str(dock.agent.history[-1].content[0].get("text", "")) if dock.agent.history.size() > 1 else ""
+	check(not commit_reply.to_lower().contains("git add"), "no 'run these git commands yourself'", commit_reply)
+
+	print("\n-- web search in Claude subscription mode")
+	Settings.set_value("web_access", true)
+	dock._new_chat()
+	dock._send("Search the web: what is the domain used for documentation examples by IANA (example.com, example.net, ...)? Answer in one short line.")
+	await tree.process_frame
+	await _wait_idle(dock, 180000)
+	var web_cards: Array = dock._cards.values().filter(func(c: Variant) -> bool: return c.tool_name in ["WebSearch", "WebFetch"])
+	check(not web_cards.is_empty(), "web search shown as a tool row", dock._cards.values().map(func(c: Variant) -> String: return c.tool_name))
+	check(web_cards.all(func(c: Variant) -> bool: return c.get_status() == "done"), "web search finished", web_cards.map(func(c: Variant) -> String: return c.get_status()))
+	var web_reply: String = str(dock.agent.history[-1].content[0].get("text", "")) if dock.agent.history.size() > 1 else ""
+	check(web_reply.to_lower().contains("example"), "answer uses what it found", web_reply)
+
 	print("\n-- an attached screenshot reaches Claude")
 	dock._new_chat()
 	var red := Image.create(200, 120, false, Image.FORMAT_RGBA8)

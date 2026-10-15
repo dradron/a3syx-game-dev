@@ -14,6 +14,7 @@ extends RefCounted
 signal stream_event(event: Dictionary)  # {type: "text"|"thinking"|"turn_start"|"tool_use"|"status"|"usage", ...}
 
 const SERVER_NAME := "godot-pilot"
+const WEB_TOOLS := ["WebSearch", "WebFetch"]
 const STARTUP_TIMEOUT_MS := 60000
 
 var session_id := ""
@@ -136,7 +137,7 @@ func send_turn(prompt: String, opts: Dictionary, images: Array = []) -> Dictiona
 	var msg := {"type": "user", "message": {"role": "user", "content": blocks}}
 	_stdio.store_string(JSON.stringify(msg) + "\n")
 	_stdio.flush()
-	var state := {"text": "", "done": false, "result": {}, "started": Time.get_ticks_msec(), "got_init": false}
+	var state := {"text": "", "done": false, "result": {}, "started": Time.get_ticks_msec(), "got_init": false, "blocks": {}}
 	while not state.done:
 		if _cancelled:
 			stop()
@@ -209,10 +210,13 @@ func _start(opts: Dictionary) -> String:
 		"headers": {"Authorization": "Bearer " + str(opts.token), "X-GodotPilot-Source": "claude_code"},
 	}}}))
 	f.close()
+	# Only Claude Code's web tools are enabled (when web access is on); everything else goes
+	# through GodotPilot's own tools.
+	var builtin: Array = WEB_TOOLS.duplicate() if bool(opts.get("web", false)) else []
 	var args: Array = [
 		"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-		"--include-partial-messages", "--tools=", "--setting-sources=", "--strict-mcp-config",
-		"--mcp-config", _mcp_config_path, "--allowedTools", "mcp__" + SERVER_NAME,
+		"--include-partial-messages", "--tools=" + ",".join(builtin), "--setting-sources=", "--strict-mcp-config",
+		"--mcp-config", _mcp_config_path, "--allowedTools", ",".join(["mcp__" + SERVER_NAME] + builtin),
 		"--permission-prompts", "none", "--system-prompt-file", sp_path,
 	]
 	var model := str(opts.get("model", ""))
@@ -234,9 +238,15 @@ func _start(opts: Dictionary) -> String:
 	_pid = int(p.pid)
 	_stdio = p.stdio
 	_stderr = p.stderr
-	_out_lines.clear()
-	_err_lines.clear()
-	for spec in [[_stdio, _out_lines], [_stderr, _err_lines]]:
+	# Fresh buffers for every process: a reader thread left over from a stopped process keeps
+	# writing to its own old buffers and can never race with this one.
+	var out_sink: Array[String] = []
+	var err_sink: Array[String] = []
+	_mutex.lock()
+	_out_lines = out_sink
+	_err_lines = err_sink
+	_mutex.unlock()
+	for spec in [[_stdio, out_sink], [_stderr, err_sink]]:
 		var t := Thread.new()
 		var pipe: FileAccess = spec[0]
 		var sink: Array[String] = spec[1]
@@ -331,18 +341,41 @@ func _handle_line(line: String, state: Dictionary) -> void:
 						"thinking", "redacted_thinking":
 							stream_event.emit({"type": "thinking"})
 						"tool_use":
-							stream_event.emit({"type": "tool_use", "id": str(block.get("id", "")), "name": str(block.get("name", "")).trim_prefix("mcp__%s__" % SERVER_NAME)})
+							var tname := str(block.get("name", "")).trim_prefix("mcp__%s__" % SERVER_NAME)
+							state.blocks[int(e.get("index", 0))] = {"id": str(block.get("id", "")), "name": tname, "json": ""}
+							stream_event.emit({"type": "tool_use", "id": str(block.get("id", "")), "name": tname})
 				"message_delta":
 					var u: Variant = e.get("usage")
 					if typeof(u) == TYPE_DICTIONARY and u.has("output_tokens"):
 						stream_event.emit({"type": "tokens", "output": int(u.output_tokens)})
+				"content_block_stop":
+					var done: Variant = state.blocks.get(int(e.get("index", 0)))
+					if done != null and done.name in WEB_TOOLS:
+						var parsed: Variant = JSON.parse_string(done.json) if done.json != "" else {}
+						stream_event.emit({"type": "builtin_tool", "id": done.id, "name": done.name, "input": parsed if typeof(parsed) == TYPE_DICTIONARY else {}})
+					state.blocks.erase(int(e.get("index", 0)))
 				"content_block_delta":
 					var delta: Dictionary = e.get("delta", {})
+					if delta.get("type") == "input_json_delta" and state.blocks.has(int(e.get("index", 0))):
+						state.blocks[int(e.get("index", 0))].json += str(delta.get("partial_json", ""))
 					if delta.get("type") == "text_delta":
 						state.text += str(delta.get("text", ""))
 						stream_event.emit({"type": "text", "text": str(delta.get("text", ""))})
 		"rate_limit_event":
 			stream_event.emit({"type": "usage", "info": ev.get("rate_limit_info", {})})
+		"user":
+			# Results of Claude Code's own tools (web search / fetch) come back as user turns.
+			for c in ev.get("message", {}).get("content", []):
+				if typeof(c) == TYPE_DICTIONARY and c.get("type") == "tool_result":
+					var body: Variant = c.get("content", "")
+					var shown := ""
+					if typeof(body) == TYPE_ARRAY:
+						for part in body:
+							if typeof(part) == TYPE_DICTIONARY and part.get("type") == "text":
+								shown += str(part.get("text", ""))
+					else:
+						shown = str(body)
+					stream_event.emit({"type": "builtin_result", "id": str(c.get("tool_use_id", "")), "ok": not c.get("is_error", false), "text": shown.left(4000)})
 		"result":
 			state.result = ev
 			state.done = true

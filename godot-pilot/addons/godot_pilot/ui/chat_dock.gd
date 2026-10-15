@@ -59,6 +59,7 @@ var _chat_id := ""
 var _chat_title := ""
 var _stick_to_bottom := true
 var _history_files: Array[String] = []
+var _save_pending := false
 var _active_model := ""  # exact model id reported for the latest reply
 
 
@@ -82,6 +83,7 @@ func _ready() -> void:
 	agent.tool_call_result.connect(_on_tool_result)
 	agent.notice.connect(_on_notice)
 	agent.finished.connect(_on_finished)
+	agent.history_changed.connect(_save_chat_soon)
 	agent.model_used.connect(_on_model_used)
 	agent.output_tokens.connect(_on_output_tokens)
 	plugin.executor.approval_handler = _on_approval_requested
@@ -104,7 +106,7 @@ func _ready() -> void:
 	get_window().files_dropped.connect(_on_os_files_dropped)
 	set_process(false)
 	_refresh_models()
-	_new_chat()
+	_restore_last_chat()
 
 
 func shutdown() -> void:
@@ -413,6 +415,7 @@ func _update_usage() -> void:
 # ---------------------------------------------------------------- running indicator
 
 func _start_activity() -> void:
+	_messages.set_working(true, "Thinking…")
 	_run_started = Time.get_ticks_msec()
 	_run_tokens = 0
 	_run_tokens_estimated = true
@@ -424,6 +427,7 @@ func _start_activity() -> void:
 
 
 func _stop_activity() -> void:
+	_messages.set_working(false)
 	set_process(false)
 	_spinner.visible = false
 	_tip.visible = false
@@ -445,6 +449,7 @@ func _process(_delta: float) -> void:
 	var elapsed := (Time.get_ticks_msec() - _run_started) / 1000
 	_spinner.text = SPINNER[(Time.get_ticks_msec() / 90) % SPINNER.size()]
 	_footer.text = _phase_label(_phase)
+	_messages.set_working_text(_phase_label(_phase))
 	_footer.tooltip_text = "GodotPilot is %s" % _phase
 	var meta := "%d:%02d" % [elapsed / 60, elapsed % 60]
 	if _run_tokens > 0:
@@ -804,6 +809,7 @@ func _model_version(p: String, m: String) -> String:
 
 func _on_model_used(model: String) -> void:
 	_active_model = model
+	_save_chat_soon()
 	if _bubble != null:
 		_bubble.set_model(pretty_model(model))
 	_update_footer()
@@ -1111,6 +1117,19 @@ func _new_chat() -> void:
 		_messages.add_notice("New chat. Ask GodotPilot to inspect, build or fix something in this project.")
 
 
+## Saves soon (once per frame at most), so a crash mid-task loses at most the current step.
+func _save_chat_soon() -> void:
+	if _save_pending:
+		return
+	_save_pending = true
+	_flush_save.call_deferred()
+
+
+func _flush_save() -> void:
+	_save_pending = false
+	_save_chat()
+
+
 func _save_chat() -> void:
 	if agent == null or agent.history.is_empty() or _chat_id == "":
 		return
@@ -1124,6 +1143,7 @@ func _save_chat() -> void:
 		"model": Settings.get_value(p + "/model"),
 		"history": agent.history,
 		"claude_code_session": agent.claude_code.session_id,
+		"in_progress": agent.running,
 	}
 	var f := FileAccess.open(CHAT_DIR.path_join(_chat_id + ".json"), FileAccess.WRITE)
 	if f != null:
@@ -1157,17 +1177,62 @@ func _fill_history_menu() -> void:
 func _on_history_chosen(id: int) -> void:
 	if id < 0 or id >= _history_files.size():
 		return
-	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(_history_files[id]))
-	if typeof(data) != TYPE_DICTIONARY:
-		_messages.add_notice("That chat file could not be read.", true)
-		return
 	_save_chat()
+	if not _load_chat_file(_history_files[id]):
+		_messages.add_notice("That chat file could not be read.", true)
+
+
+## Reopens the most recent chat when the editor starts, so nothing is lost if Godot closed
+## (or crashed) in the middle of a task.
+func _restore_last_chat() -> void:
+	var newest := ""
+	var newest_time := 0
+	var da := DirAccess.open(CHAT_DIR)
+	if da != null:
+		for f in da.get_files():
+			if f.ends_with(".json"):
+				var t := FileAccess.get_modified_time(CHAT_DIR.path_join(f))
+				if t > newest_time:
+					newest_time = t
+					newest = CHAT_DIR.path_join(f)
+	if newest == "" or not _load_chat_file(newest):
+		_new_chat()
+
+
+func _load_chat_file(path: String) -> bool:
+	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if typeof(data) != TYPE_DICTIONARY or typeof(data.get("history")) != TYPE_ARRAY:
+		return false
 	_new_chat()
 	_messages.clear_messages()
 	_chat_id = str(data.get("id", _chat_id))
 	_chat_title = str(data.get("title", ""))
-	agent.reset(data.get("history", []), str(data.get("claude_code_session", "")))
+	var history: Array = data.history
+	var repaired := repair_history(history)
+	agent.reset(history, str(data.get("claude_code_session", "")))
 	_render_history(agent.history)
+	if data.get("in_progress", false) or repaired:
+		_messages.add_notice("Godot closed while GodotPilot was working on this. Send a message (e.g. \"continue\") to pick up where it left off.", true)
+	_update_placeholder()
+	return true
+
+
+## A chat saved mid-task can end with tool calls that never got results; the API rejects
+## that, so answer them as interrupted. Returns true if anything was added.
+static func repair_history(history: Array) -> bool:
+	if history.is_empty():
+		return false
+	var last: Dictionary = history[-1]
+	if last.get("role") != "assistant":
+		return false
+	var results: Array = []
+	for b in last.get("content", []):
+		if b.get("type") == "tool_use":
+			results.append({"type": "tool_result", "tool_use_id": str(b.id), "content": "Interrupted: Godot closed before this tool call finished. Check its effect before retrying.", "is_error": true})
+	if results.is_empty():
+		return false
+	history.append({"role": "user", "content": results})
+	return true
 
 
 func _render_history(history: Array) -> void:
@@ -1211,8 +1276,6 @@ func _render_history(history: Array) -> void:
 						card.set_arguments(b.get("input", {}))
 			if bubble != null:
 				bubble.finish()
-	_messages.add_notice("Loaded saved chat. New messages continue this conversation.")
-	_update_placeholder()
 
 
 # ---------------------------------------------------------------- Claude subscription mode

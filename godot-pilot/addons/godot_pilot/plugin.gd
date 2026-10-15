@@ -18,6 +18,8 @@ const TOOL_GROUPS := [
 	preload("tools/script_tools.gd"),
 	preload("tools/run_tools.gd"),
 	preload("tools/vision_tools.gd"),
+	preload("tools/git_tools.gd"),
+	preload("tools/web_tools.gd"),
 ]
 
 const RUNTIME_AUTOLOAD := "GodotPilotRuntime"

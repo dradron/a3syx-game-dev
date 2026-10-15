@@ -14,6 +14,7 @@ const TEXT_COLOR := Color(0.88, 0.89, 0.92)
 const MUTED := Color(0.58, 0.62, 0.7)
 
 var _scale := 1.0
+var _working: WorkingRow = null
 
 
 func _ready() -> void:
@@ -26,26 +27,52 @@ func clear_messages() -> void:
 	for c in get_children():
 		remove_child(c)
 		c.queue_free()
+	_working = null
+
+
+func _append(node: Control) -> void:
+	add_child(node)
+	if _working != null:
+		move_child(_working, -1)
+
+
+## Animated "Working…" line at the bottom of the chat while the agent is busy.
+func set_working(on: bool, text: String = "Working…") -> void:
+	if on:
+		if _working == null:
+			_working = WorkingRow.new()
+			_working.setup(_scale)
+			add_child(_working)
+		_working.set_text(text)
+		move_child(_working, -1)
+	elif _working != null:
+		_working.queue_free()
+		_working = null
+
+
+func set_working_text(text: String) -> void:
+	if _working != null:
+		_working.set_text(text)
 
 
 func add_user(text: String, attachments: Array = [], images: Array = []) -> void:
 	var b := UserBubble.new()
 	b.setup(text, attachments, _scale, images)
-	add_child(b)
+	_append(b)
 
 
 ## Returns an object with append(text) / set_model() / finish() for a streaming reply.
 func add_assistant() -> AssistantBubble:
 	var b := AssistantBubble.new()
 	b.setup(_scale)
-	add_child(b.panel)
+	_append(b.panel)
 	return b
 
 
 func add_notice(text: String, is_error: bool = false) -> void:
 	var label := Widgets.rich(("[color=#ff8a8a]%s[/color]" if is_error else "[color=#9aa3b2]%s[/color]") % escape_bbcode(text), _scale)
 	label.add_theme_font_size_override("normal_font_size", int(12 * _scale))
-	add_child(label)
+	_append(label)
 
 
 ## Adds a tool call row. Consecutive calls (no reply text in between) are folded into one
@@ -59,13 +86,13 @@ func add_tool_card(call_id: String, tool_name: String, source: String = "chat") 
 	elif last is ToolCard:
 		var group := ToolGroup.new()
 		group.setup(_scale)
-		add_child(group)
+		_append(group)
 		move_child(group, last.get_index())
 		remove_child(last)
 		group.add_card(last)
 		group.add_card(card)
 	else:
-		add_child(card)
+		_append(card)
 	return card
 
 
@@ -73,6 +100,8 @@ func add_tool_card(call_id: String, tool_name: String, source: String = "chat") 
 func _last_visible_child() -> Node:
 	for i in range(get_child_count() - 1, -1, -1):
 		var c := get_child(i)
+		if c == _working:
+			continue
 		if c is Control and (c as Control).visible:
 			return c
 	return null
@@ -157,14 +186,19 @@ class UserBubble:
 class AssistantBubble:
 	extends RefCounted
 	var panel: VBoxContainer
-	var label: RichTextLabel
+	var label: RichTextLabel  # the first prose block (kept for callers that read it)
 	var text := ""
 	var model := ""
+	var _scale := 1.0
+	var _parts: Array = []  # [{type, node}] reused between renders so streaming doesn't flicker
 
 	func setup(scale: float) -> void:
+		_scale = scale
 		panel = VBoxContainer.new()
+		panel.add_theme_constant_override("separation", int(8 * scale))
 		label = Widgets.rich("", scale)
 		panel.add_child(label)
+		_parts.append({"type": "text", "node": label})
 		panel.visible = false  # appears once text arrives; activity shows in the status line
 
 	func append(delta: String) -> void:
@@ -175,14 +209,38 @@ class AssistantBubble:
 		text = full
 		_render()
 
+	## Prose goes in rich text labels; each fenced code block gets its own code box.
 	func _render() -> void:
 		panel.visible = text.strip_edges() != ""
-		label.text = Markdown.to_bbcode(text)
+		var blocks: Array = Markdown.split_blocks(text)
+		for i in blocks.size():
+			var b: Dictionary = blocks[i]
+			if i < _parts.size() and _parts[i].type != b.type:
+				for j in range(_parts.size() - 1, i - 1, -1):
+					_parts[j].node.queue_free()
+					_parts.remove_at(j)
+			if i >= _parts.size():
+				var node: Control = Widgets.rich("", _scale) if b.type == "text" else CodeBox.new()
+				if b.type == "code":
+					(node as CodeBox).setup(_scale)
+				panel.add_child(node)
+				_parts.append({"type": b.type, "node": node})
+			var n: Control = _parts[i].node
+			if b.type == "text":
+				(n as RichTextLabel).text = Markdown.to_bbcode(b.text)
+			else:
+				(n as CodeBox).set_code(b.code, b.lang)
+		for j in range(_parts.size() - 1, blocks.size() - 1, -1):
+			if j == 0:
+				break  # keep the first label so the reply always has one
+			_parts[j].node.queue_free()
+			_parts.remove_at(j)
+		if not _parts.is_empty() and _parts[0].node is RichTextLabel:
+			label = _parts[0].node
 
-	## Records which model wrote this reply (shown as a tooltip).
+	## Records which model wrote this reply (shown in the status line, not as a tooltip).
 	func set_model(p_model: String) -> void:
 		model = p_model
-		label.tooltip_text = ("Written by " + p_model) if p_model != "" else ""
 
 	func set_thinking() -> void:
 		pass
@@ -190,6 +248,75 @@ class AssistantBubble:
 	func finish() -> void:
 		if is_instance_valid(panel):
 			panel.visible = text.strip_edges() != ""
+
+
+# ---------------------------------------------------------------- code box
+
+## A fenced code block: dark rounded box, monospace text, language label and a Copy button.
+class CodeBox:
+	extends PanelContainer
+	var _code := ""
+	var _lang_label: Label
+	var _copy: Button
+	var _body: RichTextLabel
+
+	func setup(scale: float) -> void:
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0, 0, 0, 0.35)
+		sb.border_color = Color(1, 1, 1, 0.08)
+		sb.set_border_width_all(maxi(1, int(scale)))
+		sb.set_corner_radius_all(int(8 * scale))
+		sb.content_margin_left = 10 * scale
+		sb.content_margin_right = 8 * scale
+		sb.content_margin_top = 4 * scale
+		sb.content_margin_bottom = 8 * scale
+		add_theme_stylebox_override("panel", sb)
+		var col := VBoxContainer.new()
+		col.add_theme_constant_override("separation", int(2 * scale))
+		add_child(col)
+		var head := HBoxContainer.new()
+		col.add_child(head)
+		_lang_label = Label.new()
+		_lang_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_lang_label.add_theme_font_size_override("font_size", int(11 * scale))
+		_lang_label.add_theme_color_override("font_color", MUTED)
+		head.add_child(_lang_label)
+		_copy = Button.new()
+		_copy.text = "Copy"
+		_copy.flat = true
+		_copy.focus_mode = Control.FOCUS_NONE
+		_copy.tooltip_text = "Copy to clipboard"
+		_copy.add_theme_font_size_override("font_size", int(11 * scale))
+		_copy.add_theme_color_override("font_color", MUTED)
+		_copy.pressed.connect(_on_copy)
+		head.add_child(_copy)
+		_body = Widgets.rich("", scale)
+		var mono: Font = null
+		if mono == null:
+			var sys := SystemFont.new()
+			sys.font_names = PackedStringArray(["JetBrains Mono", "Cascadia Mono", "Consolas", "SF Mono", "Menlo", "DejaVu Sans Mono", "Liberation Mono", "monospace"])
+			mono = sys
+		if mono != null:
+			_body.add_theme_font_override("normal_font", mono)
+			_body.add_theme_font_override("mono_font", mono)
+		_body.add_theme_font_size_override("normal_font_size", int(12 * scale))
+		_body.add_theme_font_size_override("mono_font_size", int(12 * scale))
+		col.add_child(_body)
+
+	func set_code(code: String, lang: String) -> void:
+		_code = code
+		_lang_label.text = lang if lang != "" else "code"
+		_body.text = "[code]%s[/code]" % Markdown.escape_bbcode(code)
+
+	func get_code() -> String:
+		return _code
+
+	func _on_copy() -> void:
+		DisplayServer.clipboard_set(_code)
+		_copy.text = "Copied"
+		await get_tree().create_timer(1.5).timeout
+		if is_instance_valid(_copy):
+			_copy.text = "Copy"
 
 
 # ---------------------------------------------------------------- tool row
@@ -231,10 +358,10 @@ class ToolCard:
 		source = p_source
 		add_theme_constant_override("separation", int(3 * scale))
 		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", int(6 * scale))
+		row.add_theme_constant_override("separation", int(3 * scale))
 		add_child(row)
 		status_label = Label.new()
-		status_label.custom_minimum_size.x = 14 * scale
+		status_label.custom_minimum_size.x = 11 * scale
 		status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		status_label.mouse_filter = Control.MOUSE_FILTER_STOP
 		row.add_child(status_label)
@@ -413,10 +540,10 @@ class ToolGroup:
 	func setup(scale: float) -> void:
 		add_theme_constant_override("separation", int(3 * scale))
 		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", int(6 * scale))
+		row.add_theme_constant_override("separation", int(3 * scale))
 		add_child(row)
 		status_label = Label.new()
-		status_label.custom_minimum_size.x = 14 * scale
+		status_label.custom_minimum_size.x = 11 * scale
 		status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		row.add_child(status_label)
 		header = Button.new()
@@ -504,6 +631,33 @@ class ToolGroup:
 			status_label.text = "✓"
 			status_label.add_theme_color_override("font_color", Color(0.45, 0.82, 0.55))
 		set_process(_busy and not waiting)
+
+
+# ---------------------------------------------------------------- working indicator
+
+class WorkingRow:
+	extends HBoxContainer
+	const SPIN := ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+	var _spin: Label
+	var _label: Label
+
+	func setup(scale: float) -> void:
+		add_theme_constant_override("separation", int(4 * scale))
+		_spin = Label.new()
+		_spin.custom_minimum_size.x = 11 * scale
+		_spin.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_spin.add_theme_color_override("font_color", Color(0.45, 0.68, 1.0))
+		add_child(_spin)
+		_label = Label.new()
+		_label.add_theme_font_size_override("font_size", int(12 * scale))
+		_label.add_theme_color_override("font_color", MUTED)
+		add_child(_label)
+
+	func set_text(t: String) -> void:
+		_label.text = t
+
+	func _process(_delta: float) -> void:
+		_spin.text = SPIN[(Time.get_ticks_msec() / 90) % SPIN.size()]
 
 
 ## Shared widget helpers (inner classes cannot call the outer script's static functions).

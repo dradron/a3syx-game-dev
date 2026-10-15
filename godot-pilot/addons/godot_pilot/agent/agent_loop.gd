@@ -86,6 +86,7 @@ static func make_provider(provider_id: String) -> RefCounted:
 		"anthropic":
 			cfg["effort"] = Settings.get_value("anthropic/effort")
 			cfg["refusal_fallback"] = Settings.get_value("anthropic/refusal_fallback")
+			cfg["web"] = Settings.get_value("web_access")
 			return AnthropicProvider.new(cfg)
 		"openai":
 			cfg["temperature"] = Settings.get_value("temperature")
@@ -178,6 +179,8 @@ func run(content: Array) -> void:
 			reason = "refusal"
 			break
 		var tool_uses: Array = msg.content.filter(func(b: Dictionary) -> bool: return b.get("type") == "tool_use")
+		if resp.stop_reason == "pause_turn":
+			continue  # a long server-side web search paused; sending the history again resumes it
 		if tool_uses.is_empty():
 			if resp.stop_reason == "max_tokens":
 				notice.emit("The reply hit the max_tokens limit and was cut off. Raise it in settings or ask it to continue.", true)
@@ -219,12 +222,13 @@ func _run_claude_code(content: Array) -> void:
 		"tree": tree,
 		"exe": ClaudeCodeSession.find_claude(str(Settings.get_value("claude_code/path"))),
 		"model": str(Settings.get_value("claude_code/model")),
+		"web": bool(Settings.get_value("web_access")),
 		"effort": str(Settings.get_value("anthropic/effort")),
 		"system_prompt": system_prompt(),
 		"mcp_url": http.get_url() if http != null and http.is_listening() else "",
 		"token": str(Settings.get_value("bridge/token")),
 	}
-	var seen := {"model": ""}  # lambdas capture locals by value, so share a Dictionary
+	var seen := {"model": "", "builtin": {}}  # lambdas capture locals by value, so share a Dictionary
 	var on_event := func(ev: Dictionary) -> void:
 		match str(ev.get("type", "")):
 			"text":
@@ -241,6 +245,12 @@ func _run_claude_code(content: Array) -> void:
 				notice.emit(str(ev.text), bool(ev.get("error", false)))
 			"usage":
 				subscription_usage = ev.get("info", {})
+			"builtin_tool":
+				seen.builtin[str(ev.id)] = true
+				tool_call_ready.emit({"id": str(ev.id), "name": str(ev.name), "input": ev.get("input", {})})
+			"builtin_result":
+				if seen.builtin.has(str(ev.id)):
+					tool_call_result.emit(str(ev.id), {"ok": ev.ok, "result": str(ev.text), "error": "" if ev.ok else str(ev.text)})
 			"model":
 				seen.model = str(ev.model)
 				if ev.get("from") == "init":
@@ -322,6 +332,10 @@ func _on_stream_event(ev: Dictionary) -> void:
 			tool_call_streaming.emit(str(ev.get("id", "")), str(ev.get("name", "")))
 		"notice":
 			notice.emit(str(ev.text), false)
+		"server_tool":
+			tool_call_ready.emit({"id": str(ev.id), "name": str(ev.name), "input": ev.get("input", {})})
+		"server_result":
+			tool_call_result.emit(str(ev.id), {"ok": ev.ok, "result": str(ev.text), "error": "" if ev.ok else str(ev.text)})
 
 
 ## Keeps the text of a reply that was stopped mid-stream so the conversation stays coherent.

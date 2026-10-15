@@ -153,6 +153,11 @@ func _test_conversions() -> void:
 	var body: Dictionary = Anthropic.new(cfg).build_body("sys", history, plugin.registry.list())
 	check(body.fallbacks == "default" and body.output_config.effort == "high" and not body.has("temperature"), "official API body: fallbacks + effort, no temperature")
 	check(body.tools[0].get("eager_input_streaming", false), "eager tool input streaming on the official API")
+	cfg["web"] = true
+	var web_tools: Array = Anthropic.new(cfg).build_body("sys", history, []).tools.map(func(t: Dictionary) -> String: return str(t.get("type", "custom")))
+	check("web_search_20260209" in web_tools and "web_fetch_20260209" in web_tools, "Anthropic API gets server-side web search when web access is on", web_tools)
+	cfg.web = false
+	check(not Anthropic.new(cfg).build_body("sys", history, []).has("tools"), "no web tools when web access is off")
 	cfg.model = "claude-haiku-5-5"
 	check(not Anthropic.new(cfg).build_body("sys", history, []).has("fallbacks"), "no fallbacks for Haiku")
 

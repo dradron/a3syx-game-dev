@@ -30,6 +30,8 @@ const DEFAULTS := {
 	"temperature": 0.2,
 	"auto_approve": false,
 	"response_style": "concise",
+	"git/allow_push": false,
+	"web_access": true,
 	"max_iterations": 25,
 	"tool_result_limit_kb": 20,
 	"bridge/enabled": true,

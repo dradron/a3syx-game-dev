@@ -28,6 +28,38 @@ static func to_bbcode(md: String) -> String:
 	return "\n".join(out)
 
 
+## Splits Markdown into prose and fenced code: [{type: "text", text}, {type: "code", lang, code}].
+## An unterminated fence (while a reply is still streaming) is returned as code too.
+static func split_blocks(md: String) -> Array:
+	var out: Array = []
+	var prose := PackedStringArray()
+	var code := PackedStringArray()
+	var lang := ""
+	var in_code := false
+	for line in md.split("\n"):
+		var t := line.strip_edges()
+		if t.begins_with("```"):
+			if in_code:
+				out.append({"type": "code", "lang": lang, "code": "\n".join(code)})
+				code = PackedStringArray()
+			else:
+				if not prose.is_empty() and "\n".join(prose).strip_edges() != "":
+					out.append({"type": "text", "text": "\n".join(prose).strip_edges()})
+				prose = PackedStringArray()
+				lang = t.substr(3).strip_edges()
+			in_code = not in_code
+			continue
+		if in_code:
+			code.append(line)
+		else:
+			prose.append(line)
+	if in_code:
+		out.append({"type": "code", "lang": lang, "code": "\n".join(code)})
+	elif "\n".join(prose).strip_edges() != "":
+		out.append({"type": "text", "text": "\n".join(prose).strip_edges()})
+	return out
+
+
 static func _code_block(lines: PackedStringArray) -> String:
 	return "[bgcolor=#00000066][code]%s[/code][/bgcolor]" % escape_bbcode("\n".join(lines))
 

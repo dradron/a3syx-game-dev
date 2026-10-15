@@ -94,6 +94,14 @@ func run(p: EditorPlugin) -> void:
 	await _frames(20)
 	_save(_crop(win, dock), "dock-grouped-open.png")
 
+	# Code blocks in a reply.
+	dock._new_chat()
+	dock._messages.add_user("how do I commit this?")
+	var reply = dock._messages.add_assistant()
+	reply.set_text("Run these from the repo folder:\n\n```bash\ngit add scripts/music_maker.gd assets/sfx/trumpet.wav\ngit status\ngit commit -m \"Music Maker: add trumpet\"\n```\n\nThen check `git log` to confirm.")
+	await _frames(20)
+	_save(_crop(win, dock), "dock-codeblock.png")
+
 	# 3. Settings dialog, showing Claude subscription mode (with a placeholder account).
 	Settings.set_value("provider", "claude_code")
 	dock._settings_dialog.open()

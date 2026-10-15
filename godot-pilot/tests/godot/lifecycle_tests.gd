@@ -37,8 +37,20 @@ func run(plugin: EditorPlugin) -> void:
 	# Exercise the tools and chat saving so anything that could leak a secret gets written.
 	await plugin.executor.execute("create_scene", {"path": "res://secret_check.tscn", "root_type": "Node2D"}, "mcp")
 	await plugin.executor.execute("save_scene", {}, "mcp")
-	plugin.dock.agent.history = [{"role": "user", "content": [{"type": "text", "text": "hello"}]}]
+	# A chat interrupted mid-task: the last reply asked for a tool that never returned.
+	plugin.dock._new_chat()
+	plugin.dock.agent.history = [
+		{"role": "user", "content": [{"type": "text", "text": "remember the trumpet"}]},
+		{"role": "assistant", "provider": "anthropic", "content": [
+			{"type": "text", "text": "Working on it."},
+			{"type": "tool_use", "id": "toolu_crash", "name": "list_files", "input": {}}]},
+	]
+	plugin.dock._chat_title = "restore test"
 	plugin.dock._save_chat()
+	var chat_file: String = "user://godot_pilot/chats/%s.json" % plugin.dock._chat_id
+	var saved: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(chat_file))
+	saved["in_progress"] = true  # as if Godot closed while the agent was running
+	FileAccess.open(chat_file, FileAccess.WRITE).store_string(JSON.stringify(saved))
 
 	print("\n-- enabled")
 	check(EditorInterface.is_plugin_enabled(PLUGIN), "plugin enabled")
@@ -69,6 +81,22 @@ func run(plugin: EditorPlugin) -> void:
 	check(await _port_open(http_port), "MCP HTTP listening again")
 	check(_dock_present(), "dock back")
 	check(ProjectSettings.has_setting("autoload/GodotPilotRuntime"), "runtime autoload added on enable")
+
+	print("\n-- the previous chat comes back")
+	var new_dock: Control = null
+	for n in EditorInterface.get_base_control().find_children("GodotPilot", "VBoxContainer", true, false):
+		if n.get_script() != null and str(n.get_script().resource_path).ends_with("chat_dock.gd"):
+			new_dock = n
+	if new_dock != null:
+		var hist: Array = new_dock.agent.history
+		check(hist.size() >= 2 and str(hist[0].content[0].text) == "remember the trumpet", "history restored after restart", hist.size())
+		check(hist.size() == 3 and hist[2].content[0].type == "tool_result" and hist[2].content[0].is_error, "unfinished tool call closed as interrupted (chat stays valid)")
+		var texts: Array = []
+		for c in new_dock._messages.get_children():
+			if c is RichTextLabel:
+				texts.append((c as RichTextLabel).get_parsed_text())
+		check(texts.any(func(t: String) -> bool: return t.contains("Godot closed while GodotPilot was working")), "user is told the task was interrupted", texts)
+		check(new_dock._prompt.placeholder_text == "Add a follow-up", "ready to continue the conversation")
 
 	print("\n-- secrets")
 	ProjectSettings.save()

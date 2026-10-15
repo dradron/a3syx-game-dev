@@ -53,6 +53,10 @@ func build_body(system: String, messages: Array, tools: Array) -> Dictionary:
 		"messages": convert_messages(messages),
 		"cache_control": {"type": "ephemeral"},
 	}
+	# Anthropic's server-side web tools (official API only; the server runs them).
+	if official and bool(config.get("web", false)):
+		api_tools.append({"type": "web_search_20260209", "name": "web_search"})
+		api_tools.append({"type": "web_fetch_20260209", "name": "web_fetch"})
 	if not api_tools.is_empty():
 		body["tools"] = api_tools
 	var effort := str(config.get("effort", "default"))
@@ -188,6 +192,22 @@ func _handle_event(ev: Dictionary, state: Dictionary) -> void:
 					state.partial_json[idx] = ""
 					state.streamed = true
 					stream_event.emit({"type": "tool_start", "id": block.get("id", ""), "name": block.get("name", "")})
+				"server_tool_use":
+					state.partial_json[idx] = ""
+					state.streamed = true
+				"web_search_tool_result", "web_fetch_tool_result":
+					var res: Variant = block.get("content")
+					var failed := typeof(res) == TYPE_DICTIONARY and str(res.get("type", "")).ends_with("_error")
+					var summary := ""
+					if typeof(res) == TYPE_ARRAY:
+						var titles: Array = []
+						for item in res:
+							if typeof(item) == TYPE_DICTIONARY and item.has("title"):
+								titles.append("%s  %s" % [item.title, item.get("url", "")])
+						summary = "\n".join(PackedStringArray(titles))
+					elif typeof(res) == TYPE_DICTIONARY:
+						summary = str(res.get("url", res.get("error_code", "")))
+					stream_event.emit({"type": "server_result", "id": str(block.get("tool_use_id", "")), "ok": not failed, "text": summary})
 				"thinking", "redacted_thinking":
 					stream_event.emit({"type": "thinking"})
 				"text":
@@ -220,8 +240,10 @@ func _handle_event(ev: Dictionary, state: Dictionary) -> void:
 					block2["citations"] = cites
 		"content_block_stop":
 			var idx3 := int(ev.index)
-			if state.blocks.has(idx3) and state.blocks[idx3].get("type") == "tool_use":
+			if state.blocks.has(idx3) and state.blocks[idx3].get("type") in ["tool_use", "server_tool_use"]:
 				_finish_tool_input(state.blocks[idx3], str(state.partial_json.get(idx3, "")))
+				if state.blocks[idx3].get("type") == "server_tool_use":
+					stream_event.emit({"type": "server_tool", "id": str(state.blocks[idx3].get("id", "")), "name": str(state.blocks[idx3].get("name", "")), "input": state.blocks[idx3].get("input", {})})
 		"message_delta":
 			var d: Dictionary = ev.get("delta", {})
 			var u: Variant = ev.get("usage")
@@ -257,7 +279,7 @@ func _assemble(state: Dictionary) -> Dictionary:
 	var content: Array = []
 	for i in indices:
 		var b: Dictionary = state.blocks[i]
-		if b.get("type") == "tool_use" and not b.has("input"):
+		if b.get("type") in ["tool_use", "server_tool_use"] and not b.has("input"):
 			_finish_tool_input(b, str(state.partial_json.get(i, "")))
 		content.append(b)
 	content = strip_before_fallback(content)

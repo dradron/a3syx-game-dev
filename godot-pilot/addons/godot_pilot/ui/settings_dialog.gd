@@ -46,6 +46,8 @@ var _cc_signin: Button
 var _login_poll := 0
 var _auto_approve: CheckBox
 var _style: OptionButton
+var _allow_push: CheckBox
+var _web: CheckBox
 var _max_iter: SpinBox
 var _limit_kb: SpinBox
 var _bridge_enabled: CheckBox
@@ -159,6 +161,12 @@ func _build() -> void:
 	_style.add_item("Detailed: explains steps and changes")
 	_style.tooltip_text = "How much GodotPilot writes in its replies."
 	_row(grid, "Replies", _style)
+	_web = CheckBox.new()
+	_web.text = "Let GodotPilot search the web and read pages"
+	_row(grid, "Web access", _web)
+	_allow_push = CheckBox.new()
+	_allow_push.text = "Let GodotPilot push commits to GitHub (still asks first)"
+	_row(grid, "Allow git push", _allow_push)
 	_max_iter = _spin(1, 200, 1)
 	_row(grid, "Max steps per message", _max_iter)
 	_limit_kb = _spin(1, 500, 1)
@@ -249,6 +257,8 @@ func _load_global() -> void:
 	_fallback.button_pressed = bool(Settings.get_value("anthropic/refusal_fallback"))
 	_auto_approve.button_pressed = bool(Settings.get_value("auto_approve"))
 	_style.select(maxi(0, Settings.RESPONSE_STYLES.find(str(Settings.get_value("response_style")))))
+	_web.button_pressed = bool(Settings.get_value("web_access"))
+	_allow_push.button_pressed = bool(Settings.get_value("git/allow_push"))
 	_max_iter.value = int(Settings.get_value("max_iterations"))
 	_limit_kb.value = int(Settings.get_value("tool_result_limit_kb"))
 	_bridge_enabled.button_pressed = bool(Settings.get_value("bridge/enabled"))
@@ -329,6 +339,8 @@ func _save() -> void:
 	Settings.set_value("anthropic/refusal_fallback", _fallback.button_pressed)
 	Settings.set_value("auto_approve", _auto_approve.button_pressed)
 	Settings.set_value("response_style", Settings.RESPONSE_STYLES[_style.selected])
+	Settings.set_value("web_access", _web.button_pressed)
+	Settings.set_value("git/allow_push", _allow_push.button_pressed)
 	Settings.set_value("max_iterations", int(_max_iter.value))
 	Settings.set_value("tool_result_limit_kb", int(_limit_kb.value))
 	var bridge_changed: bool = bool(Settings.get_value("bridge/enabled")) != _bridge_enabled.button_pressed \

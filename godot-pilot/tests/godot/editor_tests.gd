@@ -25,6 +25,8 @@ func run(p: EditorPlugin) -> void:
 	await _test_scripts()
 	await _test_files()
 	await _test_signals_and_instances()
+	await _test_git()
+	await _test_web()
 	await _test_approval()
 	await _test_logs_and_capture()
 	print("\n=== %d passed, %d failed ===" % [passes, failures.size()])
@@ -386,6 +388,69 @@ func _test_signals_and_instances() -> void:
 	var open: Dictionary = await t("open_scene", {"path": "res://test/player.tscn"})
 	ok(open, "open_scene")
 	check(root().scene_file_path == "res://test/player.tscn", "player scene active again")
+
+
+func _test_git() -> void:
+	print("\n-- git")
+	var root := ProjectSettings.globalize_path("res://")
+	var no_repo: Dictionary = await t("git_status")
+	check(not no_repo.ok and "not inside a git repository" in no_repo.error, "no repo: clear error", no_repo.get("error"))
+	var out: Array = []
+	OS.execute("git", ["-C", root, "init", "-q", "-b", "main"], out, true)
+	OS.execute("git", ["-C", root, "config", "user.name", "GodotPilot Test"], out, true)
+	OS.execute("git", ["-C", root, "config", "user.email", "test@example.com"], out, true)
+	FileAccess.open("res://.gitignore", FileAccess.WRITE).store_string(".godot/\n")
+	var st: Dictionary = await t("git_status")
+	if ok(st, "git_status"):
+		check(st.result.branch == "main" and st.result.untracked.has("project.godot"), "untracked files listed", st.result)
+	FileAccess.open("res://notes_git.txt", FileAccess.WRITE).store_string("hello\n")
+	var c1: Dictionary = await t("git_commit", {"message": "Add notes", "paths": ["res://notes_git.txt", "res://.gitignore"]})
+	if ok(c1, "git_commit with paths"):
+		check(c1.result.committed and c1.result.files.size() == 2 and c1.result.commit.contains("Add notes"), "only the given paths committed", c1.result)
+	var st2: Dictionary = await t("git_status")
+	check(st2.ok and not st2.result.untracked.has("notes_git.txt") and st2.result.untracked.has("project.godot"), "other files left uncommitted")
+	FileAccess.open("res://notes_git.txt", FileAccess.WRITE).store_string("hello\nworld\n")
+	var d: Dictionary = await t("git_diff")
+	check(d.ok and d.result.diff.contains("+world"), "git_diff shows the change", d.get("result"))
+	var c2: Dictionary = await t("git_commit", {"message": "Commit the rest"})
+	check(c2.ok and c2.result.committed, "git_commit stages everything by default", c2.get("result"))
+	var st3: Dictionary = await t("git_status")
+	check(st3.ok and st3.result.clean, "working tree clean after commit", st3.get("result"))
+	var nothing: Dictionary = await t("git_commit", {"message": "Empty"})
+	check(nothing.ok and not nothing.result.committed, "nothing to commit is reported", nothing.get("result"))
+	var glog: Dictionary = await t("git_log", {"count": 5})
+	check(glog.ok and glog.result.commits.size() == 2 and glog.result.commits[0].contains("Commit the rest"), "git_log", glog.get("result"))
+	var bad: Dictionary = await t("git_commit", {"message": "x", "paths": ["res://../outside"]})
+	check(not bad.ok, "paths outside the project refused")
+	var Settings = load("res://addons/godot_pilot/settings.gd")
+	var off: Dictionary = await t("git_push")
+	check(not off.ok and "turned off" in off.error, "push is off by default", off.get("error"))
+	var remote_dir := OS.get_cache_dir().path_join("godot_pilot_test_remote_%d.git" % Time.get_ticks_usec())
+	OS.execute("git", ["init", "-q", "--bare", remote_dir], out, true)
+	OS.execute("git", ["-C", root, "remote", "add", "origin", remote_dir], out, true)
+	Settings.set_value("git/allow_push", true)
+	var pushed: Dictionary = await t("git_push")
+	check(pushed.ok and pushed.result.pushed, "push works once allowed", pushed.get("error"))
+	var remote_log: Array = []
+	OS.execute("git", ["-C", remote_dir, "log", "--oneline", "main"], remote_log, true)
+	check("\n".join(PackedStringArray(remote_log)).contains("Commit the rest"), "the commit reached the remote", remote_log)
+	Settings.set_value("git/allow_push", false)
+
+
+func _test_web() -> void:
+	print("\n-- web")
+	var Settings = load("res://addons/godot_pilot/settings.gd")
+	var web = load("res://addons/godot_pilot/tools/web_tools.gd")
+	var txt: String = web.html_to_text("<html><head><title>T</title><style>x{}</style></head><body><h1>Hi</h1><p>a &amp; b<br>c</p><script>evil()</script><ul><li>one</li></ul></body></html>")
+	check(txt.contains("Hi") and txt.contains("a & b\nc") and txt.contains("- one") and not txt.contains("evil"), "HTML turned into readable text", txt)
+	var local: Dictionary = await t("fetch_url", {"url": "http://127.0.0.1:6550/"})
+	check(not local.ok and "Local network" in local.error, "local addresses are not fetched")
+	var page: Dictionary = await t("fetch_url", {"url": "https://example.com/"})
+	check(page.ok and page.result.title.contains("Example") and page.result.text.contains("domain"), "fetch_url reads a real page", page.get("error") if not page.ok else page.result.title)
+	Settings.set_value("web_access", false)
+	var blocked: Dictionary = await t("fetch_url", {"url": "https://example.com/"})
+	check(not blocked.ok and "turned off" in blocked.error, "web access can be turned off")
+	Settings.set_value("web_access", true)
 
 
 func _test_approval() -> void:

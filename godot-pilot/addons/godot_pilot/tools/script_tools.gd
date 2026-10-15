@@ -239,33 +239,32 @@ func _validate_script(args: Dictionary) -> Dictionary:
 ## Runs `godot --headless --check-only --script <path>` on a worker thread so the editor stays
 ## responsive. Returns { valid: bool, errors: [{file, line, message, severity}] }.
 func _run_check(path: String) -> Dictionary:
+	# No worker thread: the checker runs as its own process, writes everything to a log file,
+	# and the editor polls it from the main thread. (Running OS.execute on a thread inside the
+	# editor coincided with an editor crash.)
 	var exe := OS.get_executable_path()
-	var log_path := ProjectSettings.globalize_path("user://godot_pilot/check.log")
+	var log_path := ProjectSettings.globalize_path("user://godot_pilot/check_%d.log" % Time.get_ticks_usec())
 	DirAccess.make_dir_recursive_absolute(log_path.get_base_dir())
 	var cli := PackedStringArray([
 		"--headless", "--path", ProjectSettings.globalize_path("res://"),
 		"--log-file", log_path, "--check-only", "--script", path,
 	])
-	var holder := {"code": -1, "output": []}
-	var thread := Thread.new()
-	thread.start(func() -> void:
-		var output: Array = []
-		holder.code = OS.execute(exe, cli, output, true)
-		holder.output = output
-	)
+	var pid := OS.create_process(exe, cli, false)
+	if pid <= 0:
+		return {"valid": false, "errors": [], "error": "Could not start the script checker."}
 	var started := Time.get_ticks_msec()
 	var tree := plugin.get_tree()
-	while thread.is_alive():
+	while OS.is_process_running(pid):
 		if Time.get_ticks_msec() - started > CHECK_TIMEOUT_MS:
-			break
+			OS.kill(pid)
+			return {"valid": false, "errors": [], "error": "The script check timed out."}
 		await tree.process_frame
-	if thread.is_alive():
-		# OS.execute cannot be interrupted; let it finish in the background.
-		return {"valid": false, "errors": [], "error": "The script check timed out."}
-	thread.wait_to_finish()
-	var text := "\n".join(PackedStringArray(holder.output)).replace("\r", "")
+	var code := int(OS.call("get_process_exit_code", pid)) if OS.has_method("get_process_exit_code") else -1
+	var text := FileAccess.get_file_as_string(log_path).replace("\r", "")
+	DirAccess.remove_absolute(log_path)
 	var errors := parse_check_output(text)
-	var valid: bool = holder.code == 0 and errors.filter(func(e: Dictionary) -> bool: return e.severity == "error").is_empty()
+	var no_errors: bool = errors.filter(func(e: Dictionary) -> bool: return e.severity == "error").is_empty()
+	var valid: bool = no_errors and code <= 0 and not text.contains("Failed to load script")
 	if not valid and errors.is_empty():
 		errors.append({"file": path, "line": 0, "message": text.strip_edges().right(2000), "severity": "error"})
 	return {"valid": valid, "errors": errors}
