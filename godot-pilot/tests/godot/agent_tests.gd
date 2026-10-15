@@ -1,0 +1,441 @@
+@tool
+extends RefCounted
+## Agent loop, provider and dock tests against tests/mock-llm-server.mjs. Run with:
+##   node scripts/godot-test.mjs --mock agent_tests.gd
+
+const Settings = preload("res://addons/godot_pilot/settings.gd")
+const AgentLoop = preload("res://addons/godot_pilot/agent/agent_loop.gd")
+const Anthropic = preload("res://addons/godot_pilot/agent/providers/anthropic_provider.gd")
+const OpenAI = preload("res://addons/godot_pilot/agent/providers/openai_provider.gd")
+const Ollama = preload("res://addons/godot_pilot/agent/providers/ollama_provider.gd")
+const MessageView = preload("res://addons/godot_pilot/ui/message_view.gd")
+
+var plugin: EditorPlugin
+var passes := 0
+var failures: Array[String] = []
+var base := ""
+
+
+func run(p: EditorPlugin) -> void:
+	plugin = p
+	for i in 10:
+		await plugin.get_tree().process_frame
+	while EditorInterface.get_resource_filesystem().is_scanning():
+		await plugin.get_tree().process_frame
+	var port := 0
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--mock-port="):
+			port = a.get_slice("=", 1).to_int()
+	if port == 0:
+		printerr("agent_tests needs --mock (no --mock-port given)")
+		plugin.get_tree().quit(2)
+		return
+	base = "http://127.0.0.1:%d" % port
+	print("\n=== GodotPilot agent tests (Godot %s, mock on %s) ===" % [Engine.get_version_info().string, base])
+	_configure()
+	await plugin.executor.execute("create_scene", {"path": "res://agent_test.tscn", "root_type": "Node2D"}, "mcp")
+
+	_test_conversions()
+	_test_markdown()
+	for provider in ["anthropic", "openai", "ollama"]:
+		await _test_tool_round_trip(provider)
+	await _test_retry()
+	await _test_invalid_tool_json()
+	await _test_cancel()
+	await _test_fetch_models()
+	await _test_dock_flow()
+	await _test_fix_errors_flow()
+	await _test_acceptance_chat()
+	await _test_image_attachments()
+	await _test_tool_grouping()
+
+	print("\n=== %d passed, %d failed ===" % [passes, failures.size()])
+	for f in failures:
+		print("FAILED: ", f)
+	plugin.get_tree().quit(1 if not failures.is_empty() else 0)
+
+
+func check(cond: bool, what: String, detail: Variant = null) -> void:
+	if cond:
+		passes += 1
+		print("  ok   ", what)
+	else:
+		failures.append(what + ("" if detail == null else "  -> " + str(detail)))
+		print("  FAIL ", what, "" if detail == null else "  -> " + str(detail))
+
+
+func _configure() -> void:
+	Settings.set_value("anthropic/api_key", "test-key")
+	Settings.set_value("anthropic/base_url", base)
+	Settings.set_value("anthropic/model", "claude-sonnet-5-5")
+	Settings.set_value("openai/api_key", "test-key")
+	Settings.set_value("openai/base_url", base + "/v1")
+	Settings.set_value("openai/model", "mock-model-a")
+	Settings.set_value("ollama/base_url", base)
+	Settings.set_value("ollama/model", "mock-llama:7b")
+	Settings.set_value("auto_approve", true)
+
+
+func root() -> Node:
+	return EditorInterface.get_edited_scene_root()
+
+
+func _new_agent() -> RefCounted:
+	return AgentLoop.new(plugin.registry, plugin.executor, plugin.get_tree())
+
+
+## Runs one user message and records everything the agent emits.
+func _run_agent(agent: RefCounted, text: String, on_text: Callable = Callable()) -> Dictionary:
+	var rec := {"text": "", "tools": [], "results": [], "notices": [], "reason": ""}
+	var conns := [
+		[agent.text_delta, func(t: String) -> void:
+			rec.text += t
+			if on_text.is_valid():
+				on_text.call(t)],
+		[agent.tool_call_ready, func(c: Dictionary) -> void: rec.tools.append(c)],
+		[agent.tool_call_result, func(_id: String, r: Dictionary) -> void: rec.results.append(r)],
+		[agent.notice, func(t: String, _e: bool) -> void: rec.notices.append(t)],
+		[agent.finished, func(reason: String) -> void: rec.reason = reason],
+	]
+	for c in conns:
+		(c[0] as Signal).connect(c[1])
+	agent.run([{"type": "text", "text": text}])
+	var deadline := Time.get_ticks_msec() + 30000
+	while rec.reason == "" and Time.get_ticks_msec() < deadline:
+		await plugin.get_tree().process_frame
+	for c in conns:
+		(c[0] as Signal).disconnect(c[1])
+	return rec
+
+
+# ---------------------------------------------------------------- tests
+
+func _test_conversions() -> void:
+	print("\n-- message conversion")
+	var history := [
+		{"role": "user", "content": [{"type": "text", "text": "hi"}]},
+		{"role": "assistant", "provider": "anthropic", "content": [
+			{"type": "thinking", "thinking": "", "signature": "s1"},
+			{"type": "text", "text": "looking"},
+			{"type": "tool_use", "id": "t1", "name": "capture_viewport", "input": {}, "_input_error": "x"}]},
+		{"role": "user", "content": [
+			{"type": "tool_result", "tool_use_id": "t1", "content": "{}", "is_error": false, "_tool_name": "capture_viewport",
+				"images": [{"data": "QUJD", "mime_type": "image/png"}]},
+			{"type": "text", "text": "and now?"}]},
+	]
+	var a: Array = Anthropic.convert_messages(history)
+	check(a.size() == 3 and a[1].content[0].type == "thinking" and a[1].content[0].signature == "s1", "anthropic replays thinking verbatim")
+	check(not a[1].content[2].has("_input_error"), "anthropic strips local keys")
+	var tr: Dictionary = a[2].content[0]
+	check(tr.type == "tool_result" and tr.content[1].type == "image" and tr.content[1].source.data == "QUJD", "anthropic tool_result carries the image")
+	check(not tr.has("_tool_name"), "anthropic tool_result has no local keys")
+	var o: Array = OpenAI.convert_messages(history)
+	check(o[1].tool_calls[0].function.arguments == "{}" and o[2].role == "tool" and o[2].tool_call_id == "t1", "openai tool call + tool message")
+	check(o[3].role == "user" and typeof(o[3].content) == TYPE_ARRAY and o[3].content.any(func(p: Dictionary) -> bool: return p.type == "image_url"), "openai sends tool images in a user message")
+	var l: Array = Ollama.convert_messages(history)
+	check(l[2].role == "tool" and l[2].tool_name == "capture_viewport" and l[3].images == ["QUJD"], "ollama tool message + images")
+	var merged: Array = Anthropic.convert_messages([
+		{"role": "user", "content": [{"type": "text", "text": "a"}]},
+		{"role": "user", "content": [{"type": "text", "text": "b"}]}])
+	check(merged.size() == 1 and merged[0].content.size() == 2, "consecutive user turns merged")
+	var fb: Array = Anthropic.strip_before_fallback([
+		{"type": "thinking", "thinking": ""}, {"type": "text", "text": "partial"}, {"type": "tool_use", "id": "x"},
+		{"type": "fallback", "from": {}, "to": {}}, {"type": "thinking", "thinking": ""}, {"type": "text", "text": "after"}])
+	check(fb.size() == 3 and fb[0].type == "text" and fb[1].type == "thinking" and fb[2].text == "after", "fallback echo rule", fb)
+	var probe := _new_agent()
+	check(probe.system_prompt().contains("Reply style: concise"), "replies are concise by default")
+	Settings.set_value("response_style", "detailed")
+	check(probe.system_prompt().contains("Reply style: detailed"), "detailed style can be chosen")
+	Settings.set_value("response_style", "concise")
+	var trunc: String = AgentLoop.truncate("x".repeat(5000), 1024)
+	check(trunc.length() < 1300 and trunc.contains("truncated"), "tool results are truncated with a note")
+	var cfg := {"api_key": "k", "base_url": "https://api.anthropic.com", "model": "claude-opus-5-5", "max_tokens": 64000, "effort": "high", "refusal_fallback": true}
+	var body: Dictionary = Anthropic.new(cfg).build_body("sys", history, plugin.registry.list())
+	check(body.fallbacks == "default" and body.output_config.effort == "high" and not body.has("temperature"), "official API body: fallbacks + effort, no temperature")
+	check(body.tools[0].get("eager_input_streaming", false), "eager tool input streaming on the official API")
+	cfg.model = "claude-haiku-5-5"
+	check(not Anthropic.new(cfg).build_body("sys", history, []).has("fallbacks"), "no fallbacks for Haiku")
+
+
+func _test_markdown() -> void:
+	print("\n-- markdown rendering")
+	var bb: String = MessageView.markdown_to_bbcode("# Title\nUse **bold** and `code[0]` and *it*.\n- item [link](https://godotengine.org)\n```gdscript\nvar a = [1]\n```")
+	check(bb.contains("[b]Title[/b]"), "heading", bb)
+	check(bb.contains("[b]bold[/b]") and bb.contains("[code]code[lb]0][/code]") and bb.contains("[i]it[/i]"), "inline formatting", bb)
+	check(bb.contains("• item") and bb.contains("[url=https://godotengine.org]link[/url]"), "bullets and links", bb)
+	check(bb.contains("[code]var a = [lb]1][/code]"), "fenced code escaped", bb)
+
+
+func _test_tool_round_trip(provider: String) -> void:
+	print("\n-- %s: tool round trip" % provider)
+	Settings.set_value("provider", provider)
+	var agent := _new_agent()
+	var rec := await _run_agent(agent, "Please make a sprite")
+	check(rec.reason == "done", provider + ": finished", [rec.reason, rec.notices])
+	check(rec.tools.size() == 1 and rec.tools[0].name == "add_node", provider + ": tool call parsed", rec.tools)
+	check(rec.results.size() == 1 and rec.results[0].ok, provider + ": tool executed", rec.results)
+	var sprite := root().get_node_or_null("MockSprite") as Sprite2D
+	check(sprite != null and sprite.position == Vector2(10, 20), provider + ": sprite created at (10, 20)")
+	check(rec.text.contains("MockSprite"), provider + ": final text streamed", rec.text)
+	var h: Array = agent.history
+	check(h.size() == 4 and h[1].role == "assistant" and h[2].content[0].type == "tool_result" and h[3].role == "assistant", provider + ": history shape", h.map(func(m: Dictionary) -> String: return m.role))
+	if provider == "anthropic":
+		check(rec.text.contains("—") and rec.text.contains("✓"), "anthropic: multi-byte text intact", rec.text)
+		check(h[1].content[0].type == "thinking" and h[1].content[0].signature == "sig-mock-123", "anthropic: thinking stored with signature")
+	if sprite != null:
+		await plugin.executor.execute("remove_node", {"path": "MockSprite"}, "mcp")
+
+
+func _test_retry() -> void:
+	print("\n-- 429 retry with backoff")
+	Settings.set_value("provider", "anthropic")
+	var started := Time.get_ticks_msec()
+	var rec := await _run_agent(_new_agent(), "rate limit test: make a sprite")
+	check(rec.reason == "done", "finished after retry", [rec.reason, rec.notices])
+	check(rec.notices.any(func(n: String) -> bool: return n.contains("HTTP 429") and n.contains("retrying")), "retry notice shown", rec.notices)
+	check(Time.get_ticks_msec() - started >= 900, "waited for retry-after")
+	await plugin.executor.execute("remove_node", {"path": "MockSprite"}, "mcp")
+
+
+func _test_invalid_tool_json() -> void:
+	print("\n-- invalid streamed tool JSON")
+	var rec := await _run_agent(_new_agent(), "broken args")
+	check(rec.reason == "done", "loop continues after bad tool input", rec.notices)
+	check(rec.results.size() == 1 and not rec.results[0].ok and rec.results[0].error.begins_with("INVALID_JSON"), "reported as INVALID_JSON tool error", rec.results)
+
+
+func _test_cancel() -> void:
+	print("\n-- cancel mid-stream")
+	var agent := _new_agent()
+	var started := Time.get_ticks_msec()
+	var rec := await _run_agent(agent, "slow please", func(_t: String) -> void: agent.cancel())
+	check(rec.reason == "cancelled", "finished as cancelled", rec.reason)
+	check(Time.get_ticks_msec() - started < 4000, "stopped quickly", Time.get_ticks_msec() - started)
+	var last: Dictionary = agent.history[-1]
+	check(last.role == "assistant" and last.provider == "partial" and last.content[0].text.begins_with("chunk0"), "partial text kept in history", last)
+	var rec2 := await _run_agent(agent, "hello again")
+	# The mock scripts replies from the first message ("slow"), so the follow-up streams again.
+	check(rec2.reason == "done" and rec2.text.begins_with("chunk0"), "conversation continues after cancel (request accepted)", [rec2.reason, rec2.notices])
+
+
+func _test_fetch_models() -> void:
+	print("\n-- model lists")
+	for p in ["anthropic", "openai", "ollama"]:
+		var prov: RefCounted = AgentLoop.make_provider(p)
+		var r: Dictionary = await prov.fetch_models(plugin.get_tree())
+		check(r.ok and r.models.size() > 0, p + ": fetch_models", r)
+
+
+func _test_dock_flow() -> void:
+	print("\n-- dock: approve / reject through the UI")
+	Settings.set_value("provider", "anthropic")
+	Settings.set_value("auto_approve", false)
+	var dock: Control = plugin.dock
+	dock._new_chat()
+	dock._send("make a sprite")
+	var card: Variant = await _wait_for_awaiting_card(dock)
+	check(card != null, "approval card shown for a write tool")
+	if card != null:
+		check(card.header.text.contains("add_node"), "card names the tool", card.header.text)
+		card.resolve("approve")
+	await _wait_idle(dock)
+	check(root().has_node("MockSprite"), "approved call ran")
+	var saved := DirAccess.get_files_at("user://godot_pilot/chats")
+	check(saved.size() >= 1, "chat history saved", saved)
+	var undo := plugin.get_undo_redo()
+	undo.get_history_undo_redo(undo.get_object_history_id(root())).undo()
+	check(not root().has_node("MockSprite"), "Ctrl+Z (undo) reverts the agent's change")
+
+	dock._new_chat()
+	dock._send("make a sprite")
+	card = await _wait_for_awaiting_card(dock)
+	if card != null:
+		card.resolve("reject")
+	await _wait_idle(dock)
+	check(not root().has_node("MockSprite"), "rejected call did not run")
+	check(card != null and card.get_status() == "rejected", "card shows rejected")
+	var hist: Array = dock.agent.history
+	check(hist.size() >= 3 and hist[2].content[0].is_error and "rejected" in hist[2].content[0].content, "rejection reported to the model", hist.size())
+
+	# The dock's Auto-approve toggle: switching it on approves what is waiting and is remembered.
+	check(not dock._auto_approve.button_pressed, "auto-approve toggle reflects the setting (off)")
+	dock._new_chat()
+	dock._send("make a sprite")
+	card = await _wait_for_awaiting_card(dock)
+	check(card != null, "card waits while auto-approve is off")
+	dock._auto_approve.button_pressed = true
+	await _wait_idle(dock)
+	check(root().has_node("MockSprite"), "turning auto-approve on approved the waiting call")
+	check(bool(Settings.get_value("auto_approve")), "toggle saved to settings")
+	await plugin.executor.execute("remove_node", {"path": "MockSprite"}, "mcp")
+	dock._auto_approve.button_pressed = false
+	check(not bool(Settings.get_value("auto_approve")), "toggle off saved")
+	Settings.set_value("auto_approve", true)
+
+
+func _test_fix_errors_flow() -> void:
+	print("\n-- Fix errors button")
+	Settings.set_value("provider", "anthropic")
+	Settings.set_value("auto_approve", true)
+	var ex: RefCounted = plugin.executor
+	await ex.execute("create_scene", {"path": "res://fixme/bug.tscn", "root_type": "Node2D"}, "mcp")
+	var buggy := "extends Node2D\n\nvar target: Node = null\n\n\nfunc _ready() -> void:\n\ttarget.queue_free()\n"
+	await ex.execute("create_script", {"path": "res://fixme/bug.gd", "content": buggy, "attach_to": "."}, "mcp")
+	await ex.execute("save_scene", {}, "mcp")
+	var first: Dictionary = await ex.execute("run_current_scene", {"wait_seconds": 3}, "mcp")
+	await ex.execute("stop_project", {}, "mcp")
+	check(first.ok and first.result.errors.any(func(e: String) -> bool: return e.contains("bug.gd")), "the broken scene produces an error", first.get("result"))
+	var dock: Control = plugin.dock
+	dock._new_chat()
+	dock._on_fix_errors()
+	await plugin.get_tree().process_frame
+	await _wait_idle(dock)
+	var hist: Array = dock.agent.history
+	check(hist.size() > 0 and str(hist[0].content[-1].text).contains("bug.gd"), "Fix errors sends the error list to the agent", hist.size())
+	var trace: Array = []
+	for m in hist:
+		for b in m.content:
+			if b.get("type") == "tool_use":
+				trace.append(b.name)
+			elif b.get("type") == "tool_result":
+				trace.append(("ok " if not b.is_error else "ERR ") + str(b.content).left(160))
+	check(FileAccess.get_file_as_string("res://fixme/bug.gd").contains("if target != null"), "the agent's fix was written", trace)
+	var run_result: Variant = null
+	for m in hist:
+		for b in m.content:
+			if b.get("type") == "tool_result" and str(b.get("content", "")).contains("\"running\""):
+				run_result = JSON.parse_string(b.content)
+	check(run_result != null and run_result.errors.is_empty(), "re-run after the fix reports no errors", run_result)
+
+
+## Acceptance: "Make a 2D player with WASD movement and a camera" from the chat dock. The model
+## is scripted by the mock, but every tool call, the run and the undo are real.
+func _test_acceptance_chat() -> void:
+	print("\n-- acceptance: 2D player from the chat dock")
+	Settings.set_value("provider", "anthropic")
+	Settings.set_value("auto_approve", true)
+	var dock: Control = plugin.dock
+	dock._new_chat()
+	dock._send("Make a 2D player with WASD movement and a camera")
+	await plugin.get_tree().process_frame
+	await _wait_idle(dock, 60000)
+	var r := root()
+	check(r != null and r.scene_file_path == "res://player/player.tscn" and r is CharacterBody2D, "player scene with CharacterBody2D root")
+	var types: Array = r.get_children().map(func(n: Node) -> String: return n.get_class())
+	types.sort()
+	check(types == ["Camera2D", "CollisionShape2D", "Sprite2D"], "collision shape, sprite and camera", types)
+	check(r.get_script() != null and r.get_script().resource_path == "res://player/player.gd", "movement script attached")
+	check(FileAccess.get_file_as_string("res://player/player.tscn").contains("player.gd"), "scene saved with the script")
+	var run: Variant = null
+	for m in dock.agent.history:
+		for b in m.content:
+			if b.get("type") == "tool_result" and str(b.get("content", "")).contains("\"running\""):
+				run = JSON.parse_string(b.content)
+	check(run != null and run.running and run.errors.is_empty(), "the scene ran without errors", run)
+	check(dock.agent.history[-1].role == "assistant" and dock._cards.size() == 9, "nine tool cards and a final summary", dock._cards.size())
+	# Every change in the scene can be undone with Ctrl+Z.
+	var ur := plugin.get_undo_redo()
+	var hist := ur.get_history_undo_redo(ur.get_object_history_id(r))
+	var undos := 0
+	while hist.has_undo() and undos < 20:
+		hist.undo()
+		undos += 1
+	check(r.get_child_count() == 0 and r.get_script() == null, "undo reverts every node and the script (%d steps)" % undos, [r.get_child_count(), r.get_script()])
+	while hist.has_redo():
+		hist.redo()
+	check(r.get_child_count() == 3 and r.get_script() != null, "redo restores them")
+
+
+func _test_image_attachments() -> void:
+	print("\n-- image attachments")
+	Settings.set_value("provider", "anthropic")
+	var dock: Control = plugin.dock
+	dock._new_chat()
+	var big := Image.create(3000, 1500, false, Image.FORMAT_RGBA8)
+	big.fill(Color.RED)
+	check(dock._add_image(big, "big"), "image attached")
+	check(dock._images.size() == 1 and dock._attach_row.visible, "thumbnail shown above the input")
+	var tex: Texture2D = dock._images[0].texture
+	check(maxi(tex.get_width(), tex.get_height()) == 1568, "large image scaled to 1568 px", [tex.get_width(), tex.get_height()])
+	var png := Image.create(32, 32, false, Image.FORMAT_RGBA8)
+	png.fill(Color.BLUE)
+	png.save_png("res://test_drop.png")
+	var drop := {"type": "files", "files": ["res://test_drop.png", "res://project.godot"]}
+	check(dock._can_drop_images(Vector2.ZERO, drop), "FileSystem drag with an image is accepted")
+	check(not dock._can_drop_images(Vector2.ZERO, {"type": "files", "files": ["res://project.godot"]}), "drag without images is refused")
+	dock._drop_images(Vector2.ZERO, drop)
+	check(dock._images.size() == 2, "dropped image attached (non-images ignored)", dock._images.size())
+	check(dock._send_btn.ready_to_send, "send button lights up with only images attached")
+	dock._send("image check")
+	await plugin.get_tree().process_frame
+	await _wait_idle(dock)
+	var reply: String = str(dock.agent.history[-1].content[-1].get("text", ""))
+	check(reply.contains("2 image(s)"), "both images reached the model as image blocks", reply)
+	check(dock._images.is_empty() and not dock._attach_row.visible, "attachments cleared after sending")
+	var first_user: Dictionary = dock.agent.history[0]
+	check(first_user.content[0].type == "image" and first_user.content[0].media_type == "image/png", "images stored in the chat history")
+
+
+func _test_tool_grouping() -> void:
+	print("\n-- consecutive tool calls fold into one group")
+	Settings.set_value("provider", "anthropic")
+	Settings.set_value("auto_approve", true)
+	var dock: Control = plugin.dock
+	dock._new_chat()
+	dock._send("can you check the project files and clean up unused files")
+	await plugin.get_tree().process_frame
+	await _wait_idle(dock, 30000)
+	var groups: Array = []
+	var single_rows := 0
+	for c in dock._messages.get_children():
+		if c is MessageView.ToolGroup:
+			groups.append(c)
+		elif c is MessageView.ToolCard:
+			single_rows += 1
+	check(groups.size() == 1 and single_rows == 0, "one group, no loose rows", [groups.size(), single_rows])
+	if groups.is_empty():
+		return
+	var g: MessageView.ToolGroup = groups[0]
+	check(g.cards.size() == 8, "all 8 calls are inside the group", g.cards.size())
+	check(not g.is_expanded() and not g.list.get_parent().visible, "collapsed by default")
+	check(g.header.text.contains("list_files ×7") and g.header.text.contains("read_file"), "summary names the tools", g.header.text)
+	check(g.status_label.text == "✓", "group shows done", g.cards.filter(func(c: Variant) -> bool: return c.get_status() == "failed").map(func(c: Variant) -> String: return c.args_label.get_parsed_text().replace("
+", " ") + " | " + c.result_label.get_parsed_text().replace("
+", " ")))
+	g.header.pressed.emit()
+	check(g.is_expanded() and g.list.get_parent().visible, "click expands")
+	g.header.pressed.emit()
+	check(not g.is_expanded(), "click again collapses")
+	var reply: String = str(dock.agent.history[-1].content[-1].get("text", ""))
+	check(reply.contains("didn't delete"), "final answer shown after the group", reply)
+
+	print("\n-- a group opens itself for approvals")
+	var view: MessageView = dock._messages
+	view.add_notice("separator")
+	var a := view.add_tool_card("g1", "list_files")
+	a.set_result({"ok": true, "result": {}})
+	var b := view.add_tool_card("g2", "write_file")
+	var grp: Variant = b.get_parent().get_parent().get_parent()
+	check(grp is MessageView.ToolGroup and not grp.is_expanded(), "second call folded the first into a new group")
+	b.ask_approval()
+	await plugin.get_tree().process_frame
+	check(grp.is_expanded() and b.approval_box.visible, "waiting for approval expands the group")
+	check(grp.status_label.text == "◐", "group shows waiting", grp.status_label.text)
+	b.resolve("reject")
+
+
+func _wait_for_awaiting_card(dock: Control) -> Variant:
+	var deadline := Time.get_ticks_msec() + 15000
+	while Time.get_ticks_msec() < deadline:
+		for c in dock._cards.values():
+			if is_instance_valid(c) and c.is_awaiting():
+				return c
+		await plugin.get_tree().process_frame
+	return null
+
+
+func _wait_idle(dock: Control, timeout_ms: int = 15000) -> void:
+	var deadline := Time.get_ticks_msec() + timeout_ms
+	await plugin.get_tree().process_frame
+	while dock.agent.running and Time.get_ticks_msec() < deadline:
+		await plugin.get_tree().process_frame

@@ -1,0 +1,1230 @@
+@tool
+extends VBoxContainer
+## The GodotPilot dock: chat transcript, input, model picker, context chips, approvals,
+## "Fix errors", chat history and the bridge status footer.
+
+const Settings = preload("../settings.gd")
+const AgentLoop = preload("../agent/agent_loop.gd")
+const MessageView = preload("message_view.gd")
+const SettingsDialog = preload("settings_dialog.gd")
+const ClaudeCodeSession = preload("../agent/claude_code_session.gd")
+
+const CHAT_DIR := "user://godot_pilot/chats"
+const MAX_HISTORY_MENU := 25
+const CONTEXT_LIMIT := 20000
+const FETCH_MODELS_ITEM := "Fetch models…"
+
+const CHIPS := [
+	["scene", "Scene tree", "Attach the edited scene's node tree"],
+	["selection", "Selection", "Attach the selected nodes and their changed properties"],
+	["script", "Open script", "Attach the script open in the Script editor"],
+	["errors", "Errors", "Attach the latest errors from the Output panel and Debugger"],
+]
+
+var plugin: EditorPlugin
+var agent: RefCounted
+
+var _scale := 1.0
+var _model_select: OptionButton
+var _new_btn: Button
+var _history_btn: MenuButton
+var _settings_btn: Button
+var _scroll: ScrollContainer
+var _messages: MessageView
+var _chips := {}  # context key -> attached to the next message
+var _images: Array = []  # [{data, media_type, texture, label}] attached to the next message
+var _file_dialog: EditorFileDialog
+var _prompt: TextEdit
+var _send_btn: Button
+var _stop_btn: Button
+var _auto_approve: Button
+var _footer: Label  # status line: model info when idle, activity while running
+var _conn_dot: Label
+var _spinner: Label
+var _status_meta: Label
+var _tip: Label
+var _attach_row: HFlowContainer
+var _plus_btn: MenuButton
+var _usage_ring: Control
+var _usage_label: Label
+var _run_started := 0
+var _run_tokens := 0
+var _run_tokens_estimated := true
+var _phase := ""
+var _settings_dialog: SettingsDialog
+
+var _bubble: MessageView.AssistantBubble = null
+var _cards := {}  # tool call id -> ToolCard
+var _chat_id := ""
+var _chat_title := ""
+var _stick_to_bottom := true
+var _history_files: Array[String] = []
+var _active_model := ""  # exact model id reported for the latest reply
+
+
+func setup(p_plugin: EditorPlugin) -> void:
+	plugin = p_plugin
+
+
+func _ready() -> void:
+	if plugin == null:
+		return  # opened as a scene in the editor, not as the dock
+	_scale = EditorInterface.get_editor_scale()
+	custom_minimum_size = Vector2(300, 300) * _scale
+	_build_ui()
+	agent = AgentLoop.new(plugin.registry, plugin.executor, get_tree())
+	agent.plugin = plugin
+	agent.turn_started.connect(_on_turn_started)
+	agent.text_delta.connect(_on_text_delta)
+	agent.thinking.connect(func() -> void: _set_phase("thinking"))
+	agent.tool_call_streaming.connect(_on_tool_streaming)
+	agent.tool_call_ready.connect(_on_tool_ready)
+	agent.tool_call_result.connect(_on_tool_result)
+	agent.notice.connect(_on_notice)
+	agent.finished.connect(_on_finished)
+	agent.model_used.connect(_on_model_used)
+	agent.output_tokens.connect(_on_output_tokens)
+	plugin.executor.approval_handler = _on_approval_requested
+	plugin.executor.tool_started.connect(_on_executor_started)
+	plugin.executor.tool_finished.connect(_on_executor_finished)
+	plugin.bridge.status_changed.connect(func(_s: String) -> void: _update_footer())
+	_settings_dialog = SettingsDialog.new()
+	_settings_dialog.setup(plugin)
+	_settings_dialog.settings_saved.connect(_on_settings_saved)
+	add_child(_settings_dialog)
+	_file_dialog = EditorFileDialog.new()
+	_file_dialog.file_mode = EditorFileDialog.FILE_MODE_OPEN_FILES
+	_file_dialog.access = EditorFileDialog.ACCESS_FILESYSTEM
+	_file_dialog.title = "Attach images"
+	_file_dialog.add_filter("*.png, *.jpg, *.jpeg, *.webp, *.bmp, *.tga", "Images")
+	_file_dialog.files_selected.connect(_on_image_files_selected)
+	add_child(_file_dialog)
+	for target in [_prompt, _scroll]:
+		target.set_drag_forwarding(Callable(), _can_drop_images, _drop_images)
+	get_window().files_dropped.connect(_on_os_files_dropped)
+	set_process(false)
+	_refresh_models()
+	_new_chat()
+
+
+func shutdown() -> void:
+	if agent != null:
+		_save_chat()
+		agent.shutdown()
+	for card in _cards.values():
+		if is_instance_valid(card) and card.is_awaiting():
+			card.resolve("reject")
+	if plugin != null and plugin.executor != null:
+		if plugin.executor.tool_started.is_connected(_on_executor_started):
+			plugin.executor.tool_started.disconnect(_on_executor_started)
+		if plugin.executor.tool_finished.is_connected(_on_executor_finished):
+			plugin.executor.tool_finished.disconnect(_on_executor_finished)
+	if is_inside_tree() and get_window().files_dropped.is_connected(_on_os_files_dropped):
+		get_window().files_dropped.disconnect(_on_os_files_dropped)
+
+
+# ---------------------------------------------------------------- layout
+
+const PLUS_FIX_ERRORS := 100
+const PLUS_ATTACH_IMAGE := 101
+const PLUS_ATTACH_SCREENSHOT := 102
+const MAX_IMAGES := 8
+const MAX_IMAGE_SIDE := 1568  # longest side Claude reads at full detail
+const IMAGE_EXTENSIONS := ["png", "jpg", "jpeg", "webp", "bmp", "tga", "svg"]
+const SPINNER := ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+const TIPS := [
+	"Tip: press + to attach the scene tree, the selection, the open script or recent errors.",
+	"Tip: every change GodotPilot makes can be undone with Ctrl+Z.",
+	"Tip: after running your game, + then Fix errors sends the errors to GodotPilot.",
+	"Tip: ask GodotPilot to run the scene and check its own work.",
+	"Tip: turn on Auto to let changes run without asking.",
+	"Tip: unsure about an API? GodotPilot can read Godot's class reference for you.",
+]
+
+
+func _icon(icon_name: String) -> Texture2D:
+	var theme := EditorInterface.get_editor_theme()
+	return theme.get_icon(icon_name, "EditorIcons") if theme != null and theme.has_icon(icon_name, "EditorIcons") else null
+
+
+func _color(color_name: String, fallback: Color) -> Color:
+	var theme := EditorInterface.get_editor_theme()
+	return theme.get_color(color_name, "Editor") if theme != null and theme.has_color(color_name, "Editor") else fallback
+
+
+func _build_ui() -> void:
+	add_theme_constant_override("separation", int(6 * _scale))
+
+	# Top bar: connection dot, title, new chat, history, settings.
+	var top := HBoxContainer.new()
+	add_child(top)
+	_conn_dot = Label.new()
+	_conn_dot.text = "●"
+	_conn_dot.mouse_filter = Control.MOUSE_FILTER_STOP
+	top.add_child(_conn_dot)
+	var title := Label.new()
+	title.text = "GodotPilot"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.add_theme_color_override("font_color", Color(0.78, 0.82, 0.9))
+	top.add_child(title)
+	_new_btn = _icon_button("Add", "+", "New chat")
+	_new_btn.flat = true
+	_new_btn.pressed.connect(_on_new_chat_pressed)
+	top.add_child(_new_btn)
+	_history_btn = MenuButton.new()
+	_history_btn.icon = _icon("History")
+	if _history_btn.icon == null:
+		_history_btn.text = "History"
+	_history_btn.tooltip_text = "Previous chats in this project"
+	_history_btn.about_to_popup.connect(_fill_history_menu)
+	_history_btn.get_popup().id_pressed.connect(_on_history_chosen)
+	top.add_child(_history_btn)
+	_settings_btn = _icon_button("Tools", "⚙", "Settings")
+	_settings_btn.flat = true
+	_settings_btn.pressed.connect(func() -> void: _settings_dialog.open())
+	top.add_child(_settings_btn)
+
+	# Transcript.
+	_scroll = ScrollContainer.new()
+	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	add_child(_scroll)
+	var pad := MarginContainer.new()
+	pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pad.add_theme_constant_override("margin_left", int(4 * _scale))
+	pad.add_theme_constant_override("margin_right", int(10 * _scale))
+	pad.add_theme_constant_override("margin_top", int(6 * _scale))
+	pad.add_theme_constant_override("margin_bottom", int(6 * _scale))
+	_scroll.add_child(pad)
+	_messages = MessageView.new()
+	_messages.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pad.add_child(_messages)
+	_scroll.get_v_scroll_bar().changed.connect(_on_scroll_range_changed)
+	_scroll.get_v_scroll_bar().value_changed.connect(_on_scroll_value_changed)
+
+	# Status line: what the agent is doing (spinner, elapsed time, tokens), or model info when idle.
+	var status_box := VBoxContainer.new()
+	status_box.add_theme_constant_override("separation", 0)
+	add_child(status_box)
+	var status_row := HBoxContainer.new()
+	status_row.add_theme_constant_override("separation", int(6 * _scale))
+	status_box.add_child(status_row)
+	_spinner = Label.new()
+	_spinner.visible = false
+	_spinner.add_theme_color_override("font_color", _color("accent_color", Color(0.45, 0.65, 1.0)))
+	status_row.add_child(_spinner)
+	_footer = Label.new()
+	_footer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_footer.clip_text = true
+	_footer.mouse_filter = Control.MOUSE_FILTER_STOP
+	_footer.add_theme_font_size_override("font_size", int(12 * _scale))
+	_footer.add_theme_color_override("font_color", Color(0.62, 0.68, 0.78))
+	status_row.add_child(_footer)
+	_status_meta = Label.new()
+	_status_meta.add_theme_font_size_override("font_size", int(12 * _scale))
+	_status_meta.add_theme_color_override("font_color", Color(0.55, 0.6, 0.7))
+	status_row.add_child(_status_meta)
+	_tip = Label.new()
+	_tip.visible = false
+	_tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_tip.add_theme_font_size_override("font_size", int(11 * _scale))
+	_tip.add_theme_color_override("font_color", Color(0.5, 0.55, 0.64))
+	status_box.add_child(_tip)
+
+	# Composer: attached context, the input, then + / model / usage / auto / send.
+	var composer := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(1, 1, 1, 0.05)
+	sb.border_color = Color(1, 1, 1, 0.13)
+	sb.set_border_width_all(maxi(1, int(_scale)))
+	sb.set_corner_radius_all(int(12 * _scale))
+	sb.set_content_margin_all(8 * _scale)
+	composer.add_theme_stylebox_override("panel", sb)
+	add_child(composer)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", int(4 * _scale))
+	composer.add_child(col)
+	_attach_row = HFlowContainer.new()
+	_attach_row.visible = false
+	col.add_child(_attach_row)
+	_prompt = TextEdit.new()
+	_prompt.custom_minimum_size.y = 56 * _scale
+	_prompt.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	for state in ["normal", "focus", "read_only"]:
+		_prompt.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+	_prompt.gui_input.connect(_on_input_gui)
+	col.add_child(_prompt)
+
+	var bar := HBoxContainer.new()
+	bar.add_theme_constant_override("separation", int(6 * _scale))
+	col.add_child(bar)
+	_plus_btn = PlusButton.new()
+	_plus_btn.custom_minimum_size = Vector2(28, 28) * _scale
+	_plus_btn.tooltip_text = "Attach images, context, or fix errors"
+	var pm := _plus_btn.get_popup()
+	for i in CHIPS.size():
+		pm.add_check_item("Attach " + str(CHIPS[i][1]).to_lower(), i)
+		pm.set_item_tooltip(pm.get_item_index(i), CHIPS[i][2])
+	pm.add_separator()
+	pm.add_item("Attach image…", PLUS_ATTACH_IMAGE)
+	pm.set_item_tooltip(pm.get_item_index(PLUS_ATTACH_IMAGE), "Pick PNG / JPG / WebP files. You can also paste with Ctrl+V or drag images onto the chat.")
+	pm.add_item("Attach editor screenshot", PLUS_ATTACH_SCREENSHOT)
+	pm.set_item_tooltip(pm.get_item_index(PLUS_ATTACH_SCREENSHOT), "The running game if any, otherwise the 2D/3D editor view")
+	pm.add_separator()
+	pm.add_item("Fix errors", PLUS_FIX_ERRORS)
+	pm.set_item_tooltip(pm.get_item_index(PLUS_FIX_ERRORS), "Read the latest errors and ask GodotPilot to fix them")
+	pm.hide_on_checkable_item_selection = false
+	pm.id_pressed.connect(_on_plus_item)
+	_plus_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	bar.add_child(_plus_btn)
+	_model_select = OptionButton.new()
+	_model_select.flat = true
+	_model_select.clip_text = true
+	_model_select.fit_to_longest_item = false
+	_model_select.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_model_select.custom_minimum_size.x = 60 * _scale
+	_model_select.add_theme_font_size_override("font_size", int(12 * _scale))
+	_model_select.item_selected.connect(_on_model_selected)
+	_model_select.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	bar.add_child(_model_select)
+	_usage_ring = UsageRing.new()
+	_usage_ring.custom_minimum_size = Vector2(16, 16) * _scale
+	_usage_ring.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_usage_ring.ring_color = _color("accent_color", Color(0.45, 0.65, 1.0))
+	_usage_ring.visible = false
+	bar.add_child(_usage_ring)
+	_usage_label = Label.new()
+	_usage_label.add_theme_font_size_override("font_size", int(12 * _scale))
+	_usage_label.add_theme_color_override("font_color", Color(0.65, 0.7, 0.8))
+	_usage_label.mouse_filter = Control.MOUSE_FILTER_STOP
+	_usage_label.visible = false
+	_usage_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	bar.add_child(_usage_label)
+	_auto_approve = Button.new()
+	_auto_approve.text = "Auto"
+	_auto_approve.toggle_mode = true
+	_auto_approve.flat = true
+	_auto_approve.tooltip_text = "Auto-approve.\nOn: GodotPilot runs every change without asking (you can still undo with Ctrl+Z).\nOff: each change waits for Approve / Reject."
+	_auto_approve.add_theme_font_size_override("font_size", int(12 * _scale))
+	var accent := _color("accent_color", Color(0.45, 0.65, 1.0))
+	_auto_approve.add_theme_color_override("font_pressed_color", accent)
+	_auto_approve.add_theme_color_override("font_hover_pressed_color", accent)
+	_auto_approve.button_pressed = bool(Settings.get_value("auto_approve"))
+	_auto_approve.toggled.connect(_on_auto_approve_toggled)
+	_auto_approve.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	bar.add_child(_auto_approve)
+	var send := SendButton.new()
+	send.accent = accent
+	send.custom_minimum_size = Vector2(28, 28) * _scale
+	send.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	send.size_flags_horizontal = Control.SIZE_SHRINK_END
+	send.focus_mode = Control.FOCUS_NONE
+	send.pressed.connect(_on_send_pressed)
+	_send_btn = send
+	bar.add_child(_send_btn)
+	_prompt.text_changed.connect(_update_send_button)
+	_stop_btn = _send_btn  # one button: send when idle, stop while running
+	_update_send_button()
+	_update_placeholder()
+	_update_footer()
+
+
+func _icon_button(icon_name: String, fallback: String, tip: String) -> Button:
+	var b := Button.new()
+	b.icon = _icon(icon_name)
+	if b.icon == null:
+		b.text = fallback
+	b.tooltip_text = tip
+	return b
+
+
+func _update_send_button() -> void:
+	var running: bool = agent != null and agent.running
+	var send := _send_btn as SendButton
+	send.running = running
+	send.ready_to_send = _prompt.text.strip_edges() != "" or not _images.is_empty()
+	send.tooltip_text = "Stop" if running else "Send (Enter)"
+	send.queue_redraw()
+
+
+func _update_placeholder() -> void:
+	var has_history: bool = agent != null and not agent.history.is_empty()
+	_prompt.placeholder_text = "Add a follow-up" if has_history else "Ask GodotPilot…  (Enter to send, Shift+Enter for a new line)"
+
+
+func _on_send_pressed() -> void:
+	if agent.running:
+		_on_stop()
+	else:
+		_send()
+
+
+## Idle status line: provider and exact model. While running, _process shows the activity.
+func _update_footer() -> void:
+	if _footer == null:
+		return
+	var p := Settings.provider()
+	var model := str(Settings.get_value(p + "/model"))
+	var shown := _active_model if _active_model != "" else _model_version(p, model)
+	var bridge_status: String = plugin.bridge.get_status() if plugin.bridge != null else "off"
+	var mcp_ok := bridge_status.begins_with("listening") or bridge_status.begins_with("client")
+	_conn_dot.add_theme_color_override("font_color", Color(0.4, 0.85, 0.5) if mcp_ok else Color(0.6, 0.6, 0.6))
+	var http: Node = plugin.get("mcp_http")
+	_conn_dot.tooltip_text = "MCP bridge: %s\nMCP HTTP: %s" % [bridge_status, http.get_url() if http != null and http.is_listening() else "off"]
+	_update_usage()
+	if agent != null and agent.running:
+		return
+	var label := pretty_model(shown) if shown != "" else p
+	if p == "claude_code":
+		label = "Claude subscription · " + label
+	_footer.text = label
+	_footer.tooltip_text = "Provider: %s\nModel: %s\nMCP bridge: %s" % [p, shown, bridge_status]
+	_status_meta.text = ""
+
+
+## "claude-opus-5-5" -> "Claude Opus 5.5"; other ids are returned unchanged.
+static func pretty_model(model_id: String) -> String:
+	var re := RegEx.create_from_string("^claude-([a-z]+)-(\\d+)(?:-(\\d+))?$")
+	var m := re.search(model_id)
+	if m == null:
+		return model_id
+	var v := m.get_string(2) + ("." + m.get_string(3) if m.get_string(3) != "" else "")
+	return "Claude %s %s" % [m.get_string(1).capitalize(), v]
+
+
+## Plan usage ring (Claude subscription mode): the larger of the five-hour and weekly windows.
+func _update_usage() -> void:
+	var windows: Dictionary = agent.subscription_usage.get("unifiedWindows", {}) if agent != null else {}
+	var show := Settings.provider() == "claude_code" and not windows.is_empty()
+	_usage_ring.visible = show
+	_usage_label.visible = show
+	if not show:
+		return
+	var five := float(windows.get("five_hour", {}).get("utilization", 0.0))
+	var week := float(windows.get("seven_day", {}).get("utilization", 0.0))
+	var worst := maxf(five, week)
+	_usage_ring.value = worst
+	_usage_label.text = "%.1f%%" % (worst * 100.0)
+	var tip := "Claude plan usage\n5-hour window: %d%% used\nWeekly window: %d%% used" % [roundi(five * 100.0), roundi(week * 100.0)]
+	_usage_ring.tooltip_text = tip
+	_usage_label.tooltip_text = tip
+
+
+# ---------------------------------------------------------------- running indicator
+
+func _start_activity() -> void:
+	_run_started = Time.get_ticks_msec()
+	_run_tokens = 0
+	_run_tokens_estimated = true
+	_phase = "thinking"
+	_spinner.visible = true
+	_tip.text = TIPS[randi() % TIPS.size()]
+	_tip.visible = true
+	set_process(true)
+
+
+func _stop_activity() -> void:
+	set_process(false)
+	_spinner.visible = false
+	_tip.visible = false
+	_update_footer()
+
+
+func _set_phase(phase: String) -> void:
+	_phase = phase
+
+
+func _on_output_tokens(total: int, estimated: bool) -> void:
+	_run_tokens = total
+	_run_tokens_estimated = estimated
+
+
+func _process(_delta: float) -> void:
+	if agent == null or not agent.running:
+		return
+	var elapsed := (Time.get_ticks_msec() - _run_started) / 1000
+	_spinner.text = SPINNER[(Time.get_ticks_msec() / 90) % SPINNER.size()]
+	_footer.text = _phase_label(_phase)
+	_footer.tooltip_text = "GodotPilot is %s" % _phase
+	var meta := "%d:%02d" % [elapsed / 60, elapsed % 60]
+	if _run_tokens > 0:
+		meta += "  ↓ %s%s tokens" % ["~" if _run_tokens_estimated else "", _format_count(_run_tokens)]
+	_status_meta.text = meta
+
+
+## Short status phrase that fits a narrow dock; the detail goes in the tooltip.
+static func _phase_label(phase: String) -> String:
+	if phase.begins_with("running") or phase.begins_with("preparing"):
+		return "Running tools…"
+	if phase.begins_with("waiting"):
+		return "Waiting for approval…"
+	return phase.capitalize() + "…"
+
+
+static func _format_count(n: int) -> String:
+	return "%.1fk" % (n / 1000.0) if n >= 1000 else str(n)
+
+
+# ---------------------------------------------------------------- + menu
+
+func _on_plus_item(id: int) -> void:
+	var pm := _plus_btn.get_popup()
+	if id == PLUS_FIX_ERRORS:
+		pm.hide()
+		_on_fix_errors()
+		return
+	if id == PLUS_ATTACH_IMAGE:
+		pm.hide()
+		_file_dialog.popup_file_dialog()
+		return
+	if id == PLUS_ATTACH_SCREENSHOT:
+		pm.hide()
+		_attach_editor_screenshot()
+		return
+	var idx := pm.get_item_index(id)
+	var on := not pm.is_item_checked(idx)
+	pm.set_item_checked(idx, on)
+	_chips[CHIPS[id][0]] = on
+	_refresh_attach_row()
+
+
+## Shows the attached context as small removable tags above the input.
+func _refresh_attach_row() -> void:
+	for c in _attach_row.get_children():
+		c.queue_free()
+	var any := false
+	for i in CHIPS.size():
+		if not _chips.get(CHIPS[i][0], false):
+			continue
+		any = true
+		var tag := Button.new()
+		tag.text = str(CHIPS[i][1]) + "  ✕"
+		tag.tooltip_text = "Attached to your next message. Click to remove."
+		tag.add_theme_font_size_override("font_size", int(11 * _scale))
+		var idx := i
+		tag.pressed.connect(func() -> void: _on_plus_item(idx))
+		_attach_row.add_child(tag)
+	for i in _images.size():
+		any = true
+		_attach_row.add_child(_image_thumb(_images[i], i))
+	_attach_row.visible = any
+
+
+func _clear_attachments() -> void:
+	_images.clear()
+	var pm := _plus_btn.get_popup()
+	for i in CHIPS.size():
+		_chips[CHIPS[i][0]] = false
+		pm.set_item_checked(pm.get_item_index(i), false)
+	_refresh_attach_row()
+
+
+# ---------------------------------------------------------------- images
+
+## Adds an image to the next message: scaled so its longest side is at most MAX_IMAGE_SIDE,
+## sent as PNG (or JPEG if the PNG would be very large).
+func _add_image(img: Image, label: String) -> bool:
+	if img == null or img.is_empty():
+		_messages.add_notice("Could not read that image.", true)
+		return false
+	if _images.size() >= MAX_IMAGES:
+		_messages.add_notice("You can attach up to %d images per message." % MAX_IMAGES, true)
+		return false
+	img = img.duplicate()
+	if img.is_compressed():
+		img.decompress()
+	if img.get_format() != Image.FORMAT_RGBA8 and img.get_format() != Image.FORMAT_RGB8:
+		img.convert(Image.FORMAT_RGBA8)
+	var longest := maxi(img.get_width(), img.get_height())
+	if longest > MAX_IMAGE_SIDE:
+		var s := float(MAX_IMAGE_SIDE) / float(longest)
+		img.resize(maxi(1, roundi(img.get_width() * s)), maxi(1, roundi(img.get_height() * s)), Image.INTERPOLATE_LANCZOS)
+	var bytes := img.save_png_to_buffer()
+	var media_type := "image/png"
+	if bytes.size() > 3_500_000:
+		bytes = img.save_jpg_to_buffer(0.85)
+		media_type = "image/jpeg"
+	_images.append({"data": Marshalls.raw_to_base64(bytes), "media_type": media_type, "texture": ImageTexture.create_from_image(img), "label": label})
+	_refresh_attach_row()
+	_update_send_button()
+	return true
+
+
+func _add_image_file(path: String) -> bool:
+	if not path.get_extension().to_lower() in IMAGE_EXTENSIONS:
+		return false
+	var img := Image.load_from_file(path if not path.begins_with("res://") else ProjectSettings.globalize_path(path))
+	return _add_image(img, path.get_file())
+
+
+func _on_image_files_selected(paths: PackedStringArray) -> void:
+	for p in paths:
+		_add_image_file(p)
+	_prompt.grab_focus()
+
+
+## Ctrl+V with an image on the clipboard (e.g. after Win+Shift+S). Returns true if handled.
+func _paste_image() -> bool:
+	var has_image: bool = DisplayServer.has_method("clipboard_has_image") and DisplayServer.call("clipboard_has_image")
+	if has_image:
+		var img: Image = DisplayServer.call("clipboard_get_image")
+		if img != null and not img.is_empty():
+			return _add_image(img, "pasted image")
+	# Godot cannot decode every clipboard image format Windows apps use (or does not report
+	# them at all), so ask Windows for the image directly.
+	if OS.get_name() == "Windows" and (has_image or DisplayServer.clipboard_get().strip_edges() == ""):
+		_paste_image_windows()
+		return true
+	return false
+
+
+## Reads the clipboard image through PowerShell (.NET), saves it as a temporary PNG and attaches
+## it. Runs without blocking the editor.
+func _paste_image_windows() -> void:
+	var tmp := OS.get_cache_dir().path_join("godot_pilot/clipboard_paste.png")
+	DirAccess.make_dir_recursive_absolute(tmp.get_base_dir())
+	if FileAccess.file_exists(tmp):
+		DirAccess.remove_absolute(tmp)
+	var script := "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $i=[System.Windows.Forms.Clipboard]::GetImage(); if ($i) { $i.Save('%s', [System.Drawing.Imaging.ImageFormat]::Png) }" % tmp.replace("'", "''")
+	var p := OS.execute_with_pipe("powershell.exe", PackedStringArray(["-NoProfile", "-NonInteractive", "-STA", "-Command", script]))
+	if p.is_empty():
+		return
+	var deadline := Time.get_ticks_msec() + 15000
+	while OS.is_process_running(int(p.pid)) and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+	if not FileAccess.file_exists(tmp):
+		return  # the clipboard held text after all; nothing to attach
+	var img := Image.load_from_file(tmp)
+	DirAccess.remove_absolute(tmp)
+	_add_image(img, "pasted image")
+
+
+func _attach_editor_screenshot() -> void:
+	var tool: RefCounted = plugin.registry.get_tool("capture_viewport")
+	var r: Dictionary = await tool.handler.call({"target": "auto", "max_size": MAX_IMAGE_SIDE})
+	if not r.get("ok", false) or r.get("images", []).is_empty():
+		_messages.add_notice("Could not capture a screenshot: " + str(r.get("error", "")), true)
+		return
+	var img := Image.new()
+	img.load_png_from_buffer(Marshalls.base64_to_raw(str(r.images[0].data)))
+	_add_image(img, "%s screenshot" % str(r.result.target))
+
+
+## Drag and drop from the FileSystem dock onto the chat.
+func _can_drop_images(_at: Vector2, data: Variant) -> bool:
+	if typeof(data) != TYPE_DICTIONARY or str(data.get("type", "")) != "files":
+		return false
+	for f in data.get("files", []):
+		if str(f).get_extension().to_lower() in IMAGE_EXTENSIONS:
+			return true
+	return false
+
+
+func _drop_images(_at: Vector2, data: Variant) -> void:
+	for f in data.get("files", []):
+		_add_image_file(str(f))
+
+
+## Files dropped from the OS (File Explorer) while the mouse is over the chat.
+func _on_os_files_dropped(files: PackedStringArray) -> void:
+	if not is_visible_in_tree() or not get_global_rect().has_point(get_global_mouse_position()):
+		return
+	for f in files:
+		_add_image_file(f)
+
+
+func _image_thumb(entry: Dictionary, index: int) -> Control:
+	var box := VBoxContainer.new()
+	var thumb := TextureRect.new()
+	thumb.texture = entry.texture
+	thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	thumb.custom_minimum_size = Vector2(56, 42) * _scale
+	thumb.tooltip_text = str(entry.label)
+	box.add_child(thumb)
+	var remove := Button.new()
+	remove.text = "✕"
+	remove.flat = true
+	remove.tooltip_text = "Remove " + str(entry.label)
+	remove.add_theme_font_size_override("font_size", int(10 * _scale))
+	remove.pressed.connect(func() -> void:
+		_images.remove_at(index)
+		_refresh_attach_row()
+		_update_send_button())
+	box.add_child(remove)
+	return box
+
+
+static func _texture_from_base64(data: String) -> Texture2D:
+	if data == "":
+		return null
+	var bytes := Marshalls.base64_to_raw(data)
+	var img := Image.new()
+	if img.load_png_from_buffer(bytes) != OK and img.load_jpg_from_buffer(bytes) != OK and img.load_webp_from_buffer(bytes) != OK:
+		return null
+	return ImageTexture.create_from_image(img)
+
+
+## "+" menu button drawn by hand so the plus is exactly centred (a font glyph sits off-centre).
+class PlusButton:
+	extends MenuButton
+
+	func _init() -> void:
+		flat = true
+		text = ""
+		for state in ["normal", "hover", "pressed", "disabled", "focus", "hover_pressed"]:
+			add_theme_stylebox_override(state, StyleBoxEmpty.new())
+		mouse_entered.connect(queue_redraw)
+		mouse_exited.connect(queue_redraw)
+
+	func _draw() -> void:
+		var d := minf(size.x, size.y)
+		var c := size * 0.5
+		if is_hovered() or get_popup().visible:
+			draw_circle(c, d * 0.5, Color(1, 1, 1, 0.1))
+		var arm := d * 0.22
+		var w := maxf(1.5, d * 0.07)
+		var ink := Color(1, 1, 1, 0.85 if is_hovered() else 0.65)
+		draw_line(c - Vector2(arm, 0), c + Vector2(arm, 0), ink, w, true)
+		draw_line(c - Vector2(0, arm), c + Vector2(0, arm), ink, w, true)
+
+
+## Round send button drawn by hand so it stays a perfect circle at any editor scale:
+## an up arrow to send (accent-filled when there is text), a square to stop while running.
+class SendButton:
+	extends Button
+	var accent := Color(0.45, 0.65, 1.0)
+	var running := false
+	var ready_to_send := false
+
+	func _init() -> void:
+		flat = true
+		for state in ["normal", "hover", "pressed", "disabled", "focus", "hover_pressed"]:
+			add_theme_stylebox_override(state, StyleBoxEmpty.new())
+		mouse_entered.connect(queue_redraw)
+		mouse_exited.connect(queue_redraw)
+
+	func _draw() -> void:
+		var d := minf(size.x, size.y)
+		var c := size * 0.5
+		var r := d * 0.5
+		var hover := is_hovered()
+		var fill: Color
+		var ink: Color
+		if running or ready_to_send:
+			fill = accent.lightened(0.12) if hover else accent
+			ink = Color(0.08, 0.09, 0.12)
+		else:
+			fill = Color(1, 1, 1, 0.16 if hover else 0.1)
+			ink = Color(1, 1, 1, 0.45)
+		# Filled disc plus an antialiased rim (draw_circle has no smoothing on Godot 4.3).
+		draw_circle(c, r - 1.0, fill)
+		draw_arc(c, r - 1.0, 0.0, TAU, 64, fill, 2.0, true)
+		if running:
+			var s := d * 0.28
+			_smooth_polygon(PackedVector2Array([
+				c + Vector2(-s, -s) * 0.5, c + Vector2(s, -s) * 0.5,
+				c + Vector2(s, s) * 0.5, c + Vector2(-s, s) * 0.5]), ink)
+			return
+		# Paper plane, tilted up and to the right like a "send" icon, optically centred.
+		var k := d * 0.5
+		var o := c + Vector2(-d * 0.03, d * 0.03)
+		var shape := [
+			Vector2(0.44, -0.44),   # nose (top right)
+			Vector2(-0.48, -0.06),  # left wing tip
+			Vector2(-0.06, 0.06),   # tail notch
+			Vector2(0.06, 0.48),    # bottom wing tip
+		]
+		var pts := PackedVector2Array()
+		for v: Vector2 in shape:
+			pts.append(o + v * k)
+		_smooth_polygon(pts, ink)
+
+	func _smooth_polygon(points: PackedVector2Array, color: Color) -> void:
+		draw_colored_polygon(points, color)
+		var outline := points.duplicate()
+		outline.append(points[0])
+		draw_polyline(outline, color, 1.0, true)
+
+
+## Small circular progress indicator for plan usage.
+class UsageRing:
+	extends Control
+	var ring_color := Color(0.45, 0.65, 1.0)
+	var value := 0.0:
+		set(v):
+			value = clampf(v, 0.0, 1.0)
+			queue_redraw()
+
+	func _draw() -> void:
+		var r := minf(size.x, size.y) * 0.5 - 1.5
+		var c := size * 0.5
+		draw_arc(c, r, 0.0, TAU, 32, Color(1, 1, 1, 0.18), 2.0, true)
+		if value > 0.0:
+			var col := ring_color if value < 0.8 else Color(1.0, 0.55, 0.3)
+			draw_arc(c, r, -PI / 2.0, -PI / 2.0 + TAU * value, 32, col, 2.0, true)
+
+
+# ---------------------------------------------------------------- models
+
+func _refresh_models(extra: Array = []) -> void:
+	_model_select.clear()
+	var p := Settings.provider()
+	var current := str(Settings.get_value(p + "/model"))
+	var models: Array = Settings.MODEL_PRESETS.get(p, []).duplicate()
+	for m in extra:
+		if not m in models:
+			models.append(m)
+	if current != "" and not current in models:
+		models.insert(0, current)
+	for m in models:
+		_model_select.add_item(_model_label(p, m))
+		_model_select.set_item_metadata(_model_select.item_count - 1, m)
+	if models.is_empty():
+		_model_select.add_item("(no model set)")
+		_model_select.set_item_disabled(0, true)
+	if p in ["openai", "ollama"] or (p == "anthropic" and extra.is_empty()):
+		_model_select.add_separator()
+		_model_select.add_item(FETCH_MODELS_ITEM)
+	var idx := models.find(current)
+	_model_select.select(idx if idx >= 0 else 0)
+	_model_select.tooltip_text = ("Model: %s (%s)" % [_model_version(p, current), current]) if p == "claude_code" else "Model: " + current
+	_update_footer()
+
+
+## "Claude Opus 5.5" for Claude models (Claude Code names are resolved to their version first).
+func _model_label(p: String, m: String) -> String:
+	var id := _model_version(p, m)
+	return pretty_model(id).trim_prefix("Claude ") if id.begins_with("claude-") else m
+
+
+func _model_version(p: String, m: String) -> String:
+	return Settings.model_version(m) if p == "claude_code" and Settings.model_version(m) != "" else m
+
+
+func _on_model_used(model: String) -> void:
+	_active_model = model
+	if _bubble != null:
+		_bubble.set_model(pretty_model(model))
+	_update_footer()
+
+
+func _on_model_selected(index: int) -> void:
+	var text := _model_select.get_item_text(index)
+	var value: Variant = _model_select.get_item_metadata(index)
+	var p := Settings.provider()
+	if text == FETCH_MODELS_ITEM:
+		_refresh_models()
+		var provider: RefCounted = AgentLoop.make_provider(p)
+		_messages.add_notice("Fetching models from %s…" % p)
+		var r: Dictionary = await provider.fetch_models(get_tree())
+		if r.ok:
+			_refresh_models(r.models)
+			_messages.add_notice("Found %d models." % r.models.size())
+		else:
+			_messages.add_notice("Could not fetch models: " + r.error, true)
+		return
+	Settings.set_value(p + "/model", str(value) if value != null else text)
+	_active_model = ""
+	_refresh_models()
+
+
+func _on_settings_saved() -> void:
+	_refresh_models()
+	_auto_approve.set_pressed_no_signal(bool(Settings.get_value("auto_approve")))
+
+
+## Quick toggle for the "Auto-approve" setting. Turning it on also approves whatever is waiting.
+func _on_auto_approve_toggled(on: bool) -> void:
+	Settings.set_value("auto_approve", on)
+	if not on:
+		return
+	for card in _cards.values():
+		if is_instance_valid(card) and card.is_awaiting() and card.source != "mcp":
+			card.resolve("approve")
+
+
+# ---------------------------------------------------------------- sending
+
+func _on_input_gui(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and event.keycode == KEY_V \
+			and (event.ctrl_pressed or event.meta_pressed) and _paste_image():
+		_prompt.accept_event()
+		return
+	if event is InputEventKey and event.pressed and not event.echo \
+			and (event.keycode == KEY_ENTER or event.keycode == KEY_KP_ENTER) and not event.shift_pressed:
+		_prompt.accept_event()
+		_send()
+
+
+func _send(text: String = "", force_context: Array = []) -> void:
+	if agent.running:
+		return
+	if text == "":
+		text = _prompt.text.strip_edges()
+	var wanted: Array = force_context.duplicate()
+	for key in _chips:
+		if _chips[key] and not key in wanted:
+			wanted.append(key)
+	var images := _images.duplicate()
+	if text == "" and wanted.is_empty() and images.is_empty():
+		return
+	_prompt.text = ""
+	_clear_attachments()
+	var ctx := await _gather_context(wanted)
+	var textures: Array = images.map(func(i: Dictionary) -> Texture2D: return i.texture)
+	_messages.add_user(text if text != "" else ("" if not images.is_empty() else "(see attached context)"), ctx.labels, textures)
+	_stick_to_bottom = true
+	var content: Array = []
+	for img in images:
+		content.append({"type": "image", "media_type": img.media_type, "data": img.data})
+	if ctx.text != "":
+		content.append({"type": "text", "text": ctx.text, "_context": ctx.labels})
+	var fallback := "Please look at the attached image." if not images.is_empty() else "Please look at the attached context."
+	content.append({"type": "text", "text": text if text != "" else fallback})
+	if _chat_title == "" and text == "" and not images.is_empty():
+		_chat_title = "Image"
+	if _chat_title == "":
+		_chat_title = (text if text != "" else "Context: " + ", ".join(ctx.labels)).left(70)
+	_set_running(true)
+	agent.run(content)
+	_update_placeholder()
+
+
+func _set_running(on: bool) -> void:
+	_model_select.disabled = on
+	_new_btn.disabled = on
+	_history_btn.disabled = on
+	var pm := _plus_btn.get_popup()
+	pm.set_item_disabled(pm.get_item_index(PLUS_FIX_ERRORS), on)
+	_update_send_button()
+	_update_placeholder()
+	if on:
+		_start_activity()
+	else:
+		_stop_activity()
+
+
+func _on_stop() -> void:
+	agent.cancel()
+	for card in _cards.values():
+		if is_instance_valid(card) and card.is_awaiting() and card.source != "mcp":
+			card.resolve("reject")
+
+
+func _on_fix_errors() -> void:
+	var tool: RefCounted = plugin.registry.get_tool("get_output_log")
+	var r: Dictionary = await tool.handler.call({"errors_only": true})
+	var lines: Array = []
+	if r.ok:
+		lines.append_array(r.result.get("debugger_errors", []))
+		lines.append_array(r.result.get("output_errors", []))
+	if lines.is_empty():
+		_messages.add_notice("No errors found in the Output panel or the Debugger. Run the scene first if you expect runtime errors.")
+		return
+	var listing := "\n".join(PackedStringArray(lines.slice(maxi(0, lines.size() - 40))))
+	_send("Fix these errors from the Godot editor. Find the cause, change the code or scene, validate the scripts, and re-run to confirm they are gone:\n\n```\n%s\n```" % listing)
+
+
+func _gather_context(keys: Array) -> Dictionary:
+	var parts := PackedStringArray()
+	var labels: Array = []
+	for key in keys:
+		match key:
+			"scene":
+				var r: Dictionary = await _call_read("get_open_scene", {})
+				parts.append("<scene_tree>\n%s\n</scene_tree>" % JSON.stringify(r.get("result"), " "))
+				labels.append("scene tree")
+			"selection":
+				var sel: Dictionary = await _call_read("get_selection", {})
+				var nodes: Array = sel.get("result", {}).get("selected", []) if sel.ok else []
+				var details: Array = []
+				for n in nodes.slice(0, 5):
+					var props: Dictionary = await _call_read("get_node_properties", {"path": n.path, "changed_only": true})
+					details.append(props.get("result"))
+				parts.append("<selected_nodes>\n%s\n</selected_nodes>" % JSON.stringify(details, " "))
+				labels.append("%d selected node(s)" % nodes.size())
+			"script":
+				var script: Script = EditorInterface.get_script_editor().get_current_script()
+				if script != null:
+					var src := script.source_code
+					parts.append("<open_script path=\"%s\">\n%s\n</open_script>" % [script.resource_path, src.left(CONTEXT_LIMIT)])
+					labels.append(script.resource_path.get_file())
+				else:
+					labels.append("no open script")
+			"errors":
+				var err_log: Dictionary = await _call_read("get_output_log", {"errors_only": true})
+				parts.append("<recent_errors>\n%s\n</recent_errors>" % JSON.stringify(err_log.get("result"), " "))
+				labels.append("recent errors")
+	var text := "\n\n".join(parts)
+	if text.length() > CONTEXT_LIMIT * 2:
+		text = text.left(CONTEXT_LIMIT * 2) + "\n[context truncated]"
+	if text != "":
+		text = "Context attached by the user from the editor:\n\n" + text
+	return {"text": text, "labels": labels}
+
+
+func _call_read(tool_name: String, args: Dictionary) -> Dictionary:
+	var tool: RefCounted = plugin.registry.get_tool(tool_name)
+	if tool == null:
+		return {"ok": false, "result": null, "error": "missing tool"}
+	return await tool.handler.call(args)
+
+
+# ---------------------------------------------------------------- agent events
+
+func _on_turn_started() -> void:
+	_set_phase("thinking")
+	# Reuse an empty reply instead of stacking blank ones.
+	if _bubble != null and _bubble.text == "":
+		return
+	_bubble = _messages.add_assistant()
+	if _active_model != "":
+		_bubble.set_model(pretty_model(_active_model))
+	_scroll_to_end()
+
+
+func _on_text_delta(t: String) -> void:
+	_set_phase("writing")
+	if _bubble == null:
+		_bubble = _messages.add_assistant()
+	_bubble.append(t)
+	_scroll_to_end()
+
+
+func _card(id: String, tool_name: String, source: String = "chat") -> MessageView.ToolCard:
+	if _cards.has(id) and is_instance_valid(_cards[id]):
+		return _cards[id]
+	var card := _messages.add_tool_card(id, tool_name, source)
+	_cards[id] = card
+	_scroll_to_end()
+	return card
+
+
+func _on_tool_streaming(id: String, tool_name: String) -> void:
+	_set_phase("preparing " + tool_name)
+	_bubble = null
+	_card(id, tool_name)
+
+
+func _on_tool_ready(call: Dictionary) -> void:
+	var card := _card(str(call.id), str(call.name))
+	card.set_arguments(call.get("input", {}))
+	if card.get_status() == "pending":
+		card.set_status("running")
+
+
+func _on_tool_result(id: String, result: Dictionary) -> void:
+	_set_phase("thinking")
+	if _cards.has(id) and is_instance_valid(_cards[id]):
+		_cards[id].set_result(result)
+	_scroll_to_end()
+
+
+func _on_notice(text: String, is_error: bool) -> void:
+	_messages.add_notice(text, is_error)
+	_scroll_to_end()
+
+
+func _on_finished(_reason: String) -> void:
+	if _bubble != null:
+		_bubble.finish()
+	_bubble = null
+	_set_running(false)
+	_save_chat()
+	_refresh_models()
+
+
+## Approval requests come from the executor for both chat and MCP calls.
+func _on_approval_requested(info: Dictionary) -> String:
+	var card := _card(str(info.id), str(info.name), str(info.source))
+	card.set_arguments(info.get("arguments", {}))
+	_stick_to_bottom = true
+	_scroll_to_end()
+	_set_phase("waiting for your approval")
+	var decision: String = await card.ask_approval()
+	return decision
+
+
+func _on_executor_started(info: Dictionary) -> void:
+	if info.source != "mcp":
+		_set_phase("running " + str(info.name))
+		_bubble = null
+	if info.source in ["mcp", "claude_code"]:
+		var card := _card(str(info.id), str(info.name), str(info.source))
+		card.set_arguments(info.get("arguments", {}))
+		card.set_status("running")
+	elif _cards.has(info.id) and is_instance_valid(_cards[info.id]):
+		_cards[info.id].set_status("running")
+
+
+func _on_executor_finished(info: Dictionary, result: Dictionary) -> void:
+	if info.source == "claude_code":
+		_set_phase("thinking")
+	if info.source in ["mcp", "claude_code"] and _cards.has(info.id) and is_instance_valid(_cards[info.id]):
+		_cards[info.id].set_result(result)
+
+
+# ---------------------------------------------------------------- scrolling
+
+func _on_scroll_value_changed(_v: float) -> void:
+	var bar := _scroll.get_v_scroll_bar()
+	_stick_to_bottom = bar.value + bar.page >= bar.max_value - 24 * _scale
+
+
+func _on_scroll_range_changed() -> void:
+	if _stick_to_bottom:
+		var bar := _scroll.get_v_scroll_bar()
+		bar.value = bar.max_value
+
+
+func _scroll_to_end() -> void:
+	if not _stick_to_bottom:
+		return
+	await get_tree().process_frame
+	var bar := _scroll.get_v_scroll_bar()
+	bar.value = bar.max_value
+
+
+# ---------------------------------------------------------------- chat history
+
+func _on_new_chat_pressed() -> void:
+	_save_chat()
+	_new_chat()
+
+
+func _new_chat() -> void:
+	agent.reset([])
+	plugin.executor.reset_session_approvals()
+	_messages.clear_messages()
+	_cards.clear()
+	_bubble = null
+	_chat_id = Time.get_datetime_string_from_system(false, false).replace(":", "-").replace("T", "_") + "_%d" % (randi() % 1000)
+	_chat_title = ""
+	_update_placeholder()
+	var p := Settings.provider()
+	if p == "claude_code":
+		_check_claude_sign_in()
+	elif p == "anthropic" and str(Settings.get_value("anthropic/api_key")) == "":
+		_messages.add_notice("Welcome to GodotPilot. Add your API key in Settings (gear button) to start, or switch to a local Ollama model.")
+	else:
+		_messages.add_notice("New chat. Ask GodotPilot to inspect, build or fix something in this project.")
+
+
+func _save_chat() -> void:
+	if agent == null or agent.history.is_empty() or _chat_id == "":
+		return
+	DirAccess.make_dir_recursive_absolute(CHAT_DIR)
+	var p := Settings.provider()
+	var data := {
+		"id": _chat_id,
+		"title": _chat_title if _chat_title != "" else "Untitled chat",
+		"updated": Time.get_datetime_string_from_system(false, true),
+		"provider": p,
+		"model": Settings.get_value(p + "/model"),
+		"history": agent.history,
+		"claude_code_session": agent.claude_code.session_id,
+	}
+	var f := FileAccess.open(CHAT_DIR.path_join(_chat_id + ".json"), FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(data))
+
+
+func _fill_history_menu() -> void:
+	var popup := _history_btn.get_popup()
+	popup.clear()
+	_history_files.clear()
+	var entries: Array = []
+	var da := DirAccess.open(CHAT_DIR)
+	if da != null:
+		for f in da.get_files():
+			if f.ends_with(".json"):
+				var path := CHAT_DIR.path_join(f)
+				entries.append({"path": path, "time": FileAccess.get_modified_time(path)})
+	entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.time > b.time)
+	if entries.is_empty():
+		popup.add_item("No saved chats yet")
+		popup.set_item_disabled(0, true)
+		return
+	for e in entries.slice(0, MAX_HISTORY_MENU):
+		var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(e.path))
+		if typeof(data) != TYPE_DICTIONARY:
+			continue
+		popup.add_item("%s  ·  %s" % [str(data.get("title", "Untitled")).left(48), str(data.get("updated", "")).left(16)], _history_files.size())
+		_history_files.append(e.path)
+
+
+func _on_history_chosen(id: int) -> void:
+	if id < 0 or id >= _history_files.size():
+		return
+	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(_history_files[id]))
+	if typeof(data) != TYPE_DICTIONARY:
+		_messages.add_notice("That chat file could not be read.", true)
+		return
+	_save_chat()
+	_new_chat()
+	_messages.clear_messages()
+	_chat_id = str(data.get("id", _chat_id))
+	_chat_title = str(data.get("title", ""))
+	agent.reset(data.get("history", []), str(data.get("claude_code_session", "")))
+	_render_history(agent.history)
+
+
+func _render_history(history: Array) -> void:
+	for m in history:
+		var content: Array = m.get("content", [])
+		if m.get("role") == "user":
+			var labels: Array = []
+			var texts := PackedStringArray()
+			var textures: Array = []
+			for b in content:
+				match b.get("type", ""):
+					"image":
+						var tex := _texture_from_base64(str(b.get("data", "")))
+						if tex != null:
+							textures.append(tex)
+					"text":
+						if b.has("_context"):
+							labels.append_array(b._context)
+						else:
+							texts.append(str(b.text))
+					"tool_result":
+						var id := str(b.tool_use_id)
+						if _cards.has(id):
+							var res := {"ok": not b.get("is_error", false), "result": b.get("content", ""), "error": b.get("content", "")}
+							if b.has("images"):
+								res["images"] = b.images
+							_cards[id].set_result(res)
+			if not texts.is_empty() or not textures.is_empty():
+				_messages.add_user("\n\n".join(texts), labels, textures)
+		else:
+			var bubble: MessageView.AssistantBubble = null
+			for b in content:
+				match b.get("type", ""):
+					"text":
+						if bubble == null:
+							bubble = _messages.add_assistant()
+							bubble.set_model(pretty_model(str(m.get("model", ""))))
+						bubble.append(str(b.text))
+					"tool_use":
+						var card := _card(str(b.id), str(b.name))
+						card.set_arguments(b.get("input", {}))
+			if bubble != null:
+				bubble.finish()
+	_messages.add_notice("Loaded saved chat. New messages continue this conversation.")
+	_update_placeholder()
+
+
+# ---------------------------------------------------------------- Claude subscription mode
+
+## Shows a hint in the chat when Claude Code is missing or not signed in.
+func _check_claude_sign_in() -> void:
+	var st: Dictionary = await ClaudeCodeSession.auth_status(get_tree(), str(Settings.get_value("claude_code/path")))
+	if not is_instance_valid(_messages):
+		return
+	if not st.installed:
+		_messages.add_notice("Claude subscription mode needs Claude Code. Install it (npm install -g @anthropic-ai/claude-code), then open Settings and click \"Sign in with Claude\".", true)
+	elif not st.logged_in:
+		_messages.add_notice("Sign in to use your Claude plan: open Settings (gear button) and click \"Sign in with Claude\".", true)
+	else:
+		_messages.add_notice("New chat using your Claude %s plan (%s). Ask GodotPilot to inspect, build or fix something in this project." % [str(st.subscription).capitalize(), st.email])

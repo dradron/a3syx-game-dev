@@ -1,0 +1,459 @@
+@tool
+extends AcceptDialog
+## GodotPilot settings: provider, credentials, model, limits, approvals and the MCP bridge.
+## Values are stored in EditorSettings (per user, outside the project).
+
+signal settings_saved()
+
+const Settings = preload("../settings.gd")
+const AgentLoop = preload("../agent/agent_loop.gd")
+const ClaudeCodeSession = preload("../agent/claude_code_session.gd")
+const CLAUDE_CODE_DOCS := "https://code.claude.com/docs/en/setup"
+
+const PROVIDER_LABELS := {
+	"claude_code": "Claude subscription (Pro/Max, via Claude Code)",
+	"anthropic": "Anthropic API key",
+	"openai": "OpenAI-compatible",
+	"ollama": "Ollama (local)",
+}
+const PROVIDER_FIELDS := ["api_key", "base_url", "model", "max_tokens"]
+
+var plugin: EditorPlugin
+var _scale := 1.0
+var _pending := {}  # provider -> {field: value}, so switching provider keeps unsaved edits
+var _shown_provider := ""
+
+var _provider: OptionButton
+var _api_key: LineEdit
+var _api_key_row: Array[Control] = []
+var _base_url: LineEdit
+var _model: LineEdit
+var _model_list: OptionButton
+var _max_tokens: SpinBox
+var _temperature: SpinBox
+var _temperature_row: Array[Control] = []
+var _effort: OptionButton
+var _fallback: CheckBox
+var _anthropic_rows: Array[Control] = []
+var _base_url_row: Array[Control] = []
+var _max_tokens_row: Array[Control] = []
+var _effort_row: Array[Control] = []
+var _fetch_btn: Button
+var _cc_rows: Array[Control] = []
+var _cc_path: LineEdit
+var _cc_status: Label
+var _cc_signin: Button
+var _login_poll := 0
+var _auto_approve: CheckBox
+var _style: OptionButton
+var _max_iter: SpinBox
+var _limit_kb: SpinBox
+var _bridge_enabled: CheckBox
+var _port: SpinBox
+var _require_approval: CheckBox
+var _token_file: CheckBox
+var _token: LineEdit
+var _server_cmd: LineEdit
+var _info: Label
+
+
+func setup(p_plugin: EditorPlugin) -> void:
+	plugin = p_plugin
+	title = "GodotPilot Settings"
+	ok_button_text = "Save"
+	add_cancel_button("Cancel")
+	if EditorInterface.get_base_control() != null:
+		_scale = EditorInterface.get_editor_scale()
+	_build()
+	confirmed.connect(_save)
+
+
+func open() -> void:
+	_pending.clear()
+	_load_global()
+	_shown_provider = ""
+	_select_provider(Settings.provider())
+	popup_centered(Vector2i(int(600 * _scale), int(700 * _scale)))
+
+
+# ---------------------------------------------------------------- layout
+
+func _build() -> void:
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.custom_minimum_size = Vector2(560, 600) * _scale
+	add_child(scroll)
+	var root := VBoxContainer.new()
+	root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(root)
+
+	var grid := _section(root, "Model provider")
+	_provider = OptionButton.new()
+	for p in Settings.PROVIDERS:
+		_provider.add_item(PROVIDER_LABELS[p])
+	_provider.item_selected.connect(func(i: int) -> void: _select_provider(Settings.PROVIDERS[i]))
+	_row(grid, "Provider", _provider)
+	_cc_status = Label.new()
+	_cc_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_cc_status.text = "Checking…"
+	_cc_rows.append_array(_row(grid, "Account", _cc_status))
+	var cc_box := HFlowContainer.new()
+	_cc_signin = Button.new()
+	_cc_signin.text = "Sign in with Claude"
+	_cc_signin.tooltip_text = "Opens Claude's sign-in page in your browser (through Claude Code)."
+	_cc_signin.pressed.connect(_on_claude_sign_in)
+	cc_box.add_child(_cc_signin)
+	var cc_refresh := Button.new()
+	cc_refresh.text = "Refresh"
+	cc_refresh.pressed.connect(_refresh_claude_status)
+	cc_box.add_child(cc_refresh)
+	var cc_help := Button.new()
+	cc_help.text = "Install Claude Code…"
+	cc_help.pressed.connect(func() -> void: OS.shell_open(CLAUDE_CODE_DOCS))
+	cc_box.add_child(cc_help)
+	_cc_rows.append_array(_row(grid, "", cc_box))
+	_cc_path = LineEdit.new()
+	_cc_path.placeholder_text = "Auto-detect (leave empty)"
+	_cc_path.tooltip_text = "Path to the claude executable, if it is not found automatically."
+	_cc_rows.append_array(_row(grid, "Claude Code path", _cc_path))
+	_api_key = LineEdit.new()
+	_api_key.secret = true
+	_api_key.placeholder_text = "Stored in your editor settings, never in the project"
+	_api_key_row = _row(grid, "API key", _api_key)
+	_base_url = LineEdit.new()
+	_base_url_row = _row(grid, "Base URL", _base_url)
+	var model_box := HBoxContainer.new()
+	_model = LineEdit.new()
+	_model.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	model_box.add_child(_model)
+	_model_list = OptionButton.new()
+	_model_list.fit_to_longest_item = false
+	_model_list.custom_minimum_size.x = 28 * _scale
+	_model_list.item_selected.connect(func(i: int) -> void: _model.text = _model_list.get_item_text(i))
+	model_box.add_child(_model_list)
+	_fetch_btn = Button.new()
+	_fetch_btn.text = "Fetch models"
+	_fetch_btn.pressed.connect(_fetch_models)
+	model_box.add_child(_fetch_btn)
+	_row(grid, "Model", model_box)
+	_max_tokens = _spin(0, 128000, 256)
+	_max_tokens.tooltip_text = "Maximum output tokens per reply (0 = server default; not allowed for Anthropic)."
+	_max_tokens_row = _row(grid, "Max tokens", _max_tokens)
+	_temperature = _spin(0.0, 2.0, 0.05)
+	_temperature_row = _row(grid, "Temperature", _temperature)
+	_effort = OptionButton.new()
+	for e in Settings.EFFORTS:
+		_effort.add_item(e)
+	_effort.tooltip_text = "How much the model thinks before answering. Higher is slower and costs more."
+	_effort_row = _row(grid, "Effort", _effort)
+	_fallback = CheckBox.new()
+	_fallback.text = "Retry declined requests on Anthropic's fallback model"
+	_anthropic_rows.append_array(_row(grid, "Refusal fallback", _fallback))
+
+	grid = _section(root, "Agent")
+	_auto_approve = CheckBox.new()
+	_auto_approve.text = "Run write tools without asking"
+	_row(grid, "Auto-approve", _auto_approve)
+	_style = OptionButton.new()
+	_style.add_item("Concise: short, straight to the point")
+	_style.add_item("Detailed: explains steps and changes")
+	_style.tooltip_text = "How much GodotPilot writes in its replies."
+	_row(grid, "Replies", _style)
+	_max_iter = _spin(1, 200, 1)
+	_row(grid, "Max steps per message", _max_iter)
+	_limit_kb = _spin(1, 500, 1)
+	_limit_kb.suffix = "KB"
+	_row(grid, "Tool result limit", _limit_kb)
+
+	grid = _section(root, "MCP bridge (external agents)")
+	_bridge_enabled = CheckBox.new()
+	_bridge_enabled.text = "Accept connections on 127.0.0.1"
+	_row(grid, "Enabled", _bridge_enabled)
+	_port = _spin(1024, 65535, 1)
+	_row(grid, "Port", _port)
+	_require_approval = CheckBox.new()
+	_require_approval.text = "Ask in the dock before MCP write calls"
+	_row(grid, "Approval", _require_approval)
+	_token_file = CheckBox.new()
+	_token_file.text = "Write port + token to the user config folder for the MCP server"
+	_row(grid, "Token file", _token_file)
+	var token_box := HBoxContainer.new()
+	_token = LineEdit.new()
+	_token.secret = true
+	_token.editable = false
+	_token.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	token_box.add_child(_token)
+	var show := Button.new()
+	show.text = "Show"
+	show.toggle_mode = true
+	show.toggled.connect(func(on: bool) -> void: _token.secret = not on)
+	token_box.add_child(show)
+	var regen := Button.new()
+	regen.text = "Regenerate"
+	regen.pressed.connect(func() -> void: _token.text = Settings.generate_token())
+	token_box.add_child(regen)
+	_row(grid, "Token", token_box)
+	_server_cmd = LineEdit.new()
+	_server_cmd.tooltip_text = "How MCP clients start the server, e.g. \"npx -y godot-pilot-mcp\" or \"node C:/path/to/mcp-server/dist/index.js\"."
+	_row(grid, "Server command", _server_cmd)
+	var copy_box := HFlowContainer.new()
+	for spec in [["Copy `claude mcp add` (HTTP, no Node needed)", "http"], ["Copy .mcp.json (Claude Code)", "json"], ["Copy Claude Desktop config", "desktop"], ["Copy `claude mcp add` (Node server)", "cli"]]:
+		var b := Button.new()
+		b.text = spec[0]
+		var kind: String = spec[1]
+		b.pressed.connect(func() -> void: _copy_config(kind))
+		copy_box.add_child(b)
+	root.add_child(copy_box)
+	_info = Label.new()
+	_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_info.add_theme_color_override("font_color", Color(0.65, 0.72, 0.82))
+	root.add_child(_info)
+
+
+func _section(root: VBoxContainer, label: String) -> GridContainer:
+	var title_label := Label.new()
+	title_label.text = label
+	title_label.add_theme_font_size_override("font_size", int(15 * _scale))
+	root.add_child(HSeparator.new())
+	root.add_child(title_label)
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	root.add_child(grid)
+	return grid
+
+
+func _row(grid: GridContainer, label: String, control: Control) -> Array[Control]:
+	var l := Label.new()
+	l.text = label
+	control.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_child(l)
+	grid.add_child(control)
+	var out: Array[Control] = [l, control]
+	return out
+
+
+func _spin(min_v: float, max_v: float, step: float) -> SpinBox:
+	var s := SpinBox.new()
+	s.min_value = min_v
+	s.max_value = max_v
+	s.step = step
+	return s
+
+
+# ---------------------------------------------------------------- values
+
+func _load_global() -> void:
+	_temperature.value = float(Settings.get_value("temperature"))
+	_effort.select(maxi(0, Settings.EFFORTS.find(str(Settings.get_value("anthropic/effort")))))
+	_fallback.button_pressed = bool(Settings.get_value("anthropic/refusal_fallback"))
+	_auto_approve.button_pressed = bool(Settings.get_value("auto_approve"))
+	_style.select(maxi(0, Settings.RESPONSE_STYLES.find(str(Settings.get_value("response_style")))))
+	_max_iter.value = int(Settings.get_value("max_iterations"))
+	_limit_kb.value = int(Settings.get_value("tool_result_limit_kb"))
+	_bridge_enabled.button_pressed = bool(Settings.get_value("bridge/enabled"))
+	_port.value = int(Settings.get_value("bridge/port"))
+	_require_approval.button_pressed = bool(Settings.get_value("bridge/require_approval"))
+	_token_file.button_pressed = bool(Settings.get_value("bridge/write_token_file"))
+	_token.text = str(Settings.get_value("bridge/token"))
+	_server_cmd.text = str(Settings.get_value("mcp/server_command"))
+	_info.text = "Bridge: %s" % (plugin.bridge.get_status() if plugin != null and plugin.bridge != null else "?")
+
+
+func _provider_values(p: String) -> Dictionary:
+	if _pending.has(p):
+		return _pending[p]
+	var v := {}
+	for f in PROVIDER_FIELDS + ["path"]:
+		v[f] = Settings.get_value(p + "/" + f) if Settings.DEFAULTS.has(p + "/" + f) else ""
+	return v
+
+
+func _stash_provider_fields() -> void:
+	if _shown_provider == "":
+		return
+	if _shown_provider == "claude_code":
+		_pending[_shown_provider] = {"model": _model.text.strip_edges(), "path": _cc_path.text.strip_edges()}
+		return
+	_pending[_shown_provider] = {
+		"api_key": _api_key.text.strip_edges(),
+		"base_url": _base_url.text.strip_edges(),
+		"model": _model.text.strip_edges(),
+		"max_tokens": int(_max_tokens.value),
+	}
+
+
+func _select_provider(p: String) -> void:
+	_stash_provider_fields()
+	_shown_provider = p
+	_provider.select(Settings.PROVIDERS.find(p))
+	var v := _provider_values(p)
+	var cc := p == "claude_code"
+	_api_key.text = str(v.api_key)
+	_base_url.text = str(v.base_url)
+	_model.text = str(v.model)
+	_max_tokens.value = int(v.max_tokens) if str(v.max_tokens).is_valid_int() else 0
+	_cc_path.text = str(v.get("path", ""))
+	for c in _api_key_row:
+		c.visible = p in ["anthropic", "openai"]
+	for c in _base_url_row + _max_tokens_row:
+		c.visible = not cc
+	for c in _anthropic_rows:
+		c.visible = p == "anthropic"
+	for c in _effort_row:
+		c.visible = p == "anthropic" or cc
+	for c in _temperature_row:
+		c.visible = p in ["openai", "ollama"]
+	for c in _cc_rows:
+		c.visible = cc
+	_fetch_btn.visible = not cc
+	if cc:
+		_refresh_claude_status()
+	_model_list.clear()
+	for m in Settings.MODEL_PRESETS.get(p, []):
+		_model_list.add_item(m)
+	_model_list.visible = _model_list.item_count > 0
+	_model.placeholder_text = {"claude_code": "sonnet, opus, haiku or a full model id", "anthropic": "claude-sonnet-5-5", "openai": "e.g. a model id from your server", "ollama": "e.g. qwen2.5-coder:14b"}[p]
+
+
+func _save() -> void:
+	_stash_provider_fields()
+	Settings.set_value("provider", _shown_provider)
+	for p: String in _pending:
+		for f: String in _pending[p]:
+			var key := p + "/" + f
+			if Settings.DEFAULTS.has(key):
+				Settings.set_value(key, _pending[p][f])
+	Settings.set_value("temperature", _temperature.value)
+	Settings.set_value("anthropic/effort", _effort.get_item_text(_effort.selected))
+	Settings.set_value("anthropic/refusal_fallback", _fallback.button_pressed)
+	Settings.set_value("auto_approve", _auto_approve.button_pressed)
+	Settings.set_value("response_style", Settings.RESPONSE_STYLES[_style.selected])
+	Settings.set_value("max_iterations", int(_max_iter.value))
+	Settings.set_value("tool_result_limit_kb", int(_limit_kb.value))
+	var bridge_changed: bool = bool(Settings.get_value("bridge/enabled")) != _bridge_enabled.button_pressed \
+		or int(Settings.get_value("bridge/port")) != int(_port.value) \
+		or str(Settings.get_value("bridge/token")) != _token.text \
+		or bool(Settings.get_value("bridge/write_token_file")) != _token_file.button_pressed
+	Settings.set_value("bridge/enabled", _bridge_enabled.button_pressed)
+	Settings.set_value("bridge/port", int(_port.value))
+	Settings.set_value("bridge/require_approval", _require_approval.button_pressed)
+	Settings.set_value("bridge/write_token_file", _token_file.button_pressed)
+	Settings.set_value("bridge/token", _token.text)
+	Settings.set_value("mcp/server_command", _server_cmd.text.strip_edges())
+	if bridge_changed and plugin != null:
+		plugin.restart_bridge()
+	settings_saved.emit()
+
+
+func _fetch_models() -> void:
+	_stash_provider_fields()
+	var p := _shown_provider
+	var v := _provider_values(p)
+	var provider: RefCounted = AgentLoop.make_provider(p)
+	provider.config.merge(v, true)
+	_info.text = "Fetching models…"
+	var r: Dictionary = await provider.fetch_models(get_tree())
+	if not r.ok:
+		_info.text = "Could not fetch models: " + r.error
+		return
+	_model_list.clear()
+	for m in r.models:
+		_model_list.add_item(m)
+	_model_list.visible = _model_list.item_count > 0
+	_info.text = "Found %d models. Pick one from the list next to the model field." % r.models.size()
+	if _model.text == "" and _model_list.item_count > 0:
+		_model.text = _model_list.get_item_text(0)
+
+
+# ---------------------------------------------------------------- MCP config
+
+func _server_command() -> Array:
+	var parts := Array(_server_cmd.text.strip_edges().split(" ", false))
+	if parts.is_empty():
+		parts = ["npx", "-y", "godot-pilot-mcp"]
+	# On Windows, MCP clients cannot spawn npx directly; it has to go through cmd.
+	if OS.get_name() == "Windows" and parts[0] == "npx":
+		parts = ["cmd", "/c"] + parts
+	return parts
+
+
+func _env() -> Dictionary:
+	var env := {"GODOT_PILOT_PORT": str(int(_port.value))}
+	if not _token_file.button_pressed:
+		env["GODOT_PILOT_TOKEN"] = _token.text
+	return env
+
+
+func build_config(kind: String) -> String:
+	var parts := _server_command()
+	match kind:
+		"http":
+			return "claude mcp add --transport http godot-pilot --scope user http://127.0.0.1:%d/mcp --header \"Authorization: Bearer %s\"" % [int(Settings.get_value("bridge/http_port")), _token.text]
+		"cli":
+			var env_args := PackedStringArray()
+			var env := _env()
+			for k in env:
+				env_args.append("-e %s=%s" % [k, env[k]])
+			return "claude mcp add godot-pilot --scope user %s -- %s" % [" ".join(env_args), " ".join(parts)]
+		_:
+			var entry := {"command": parts[0], "args": parts.slice(1), "env": _env()}
+			return JSON.stringify({"mcpServers": {"godot-pilot": entry}}, "  ")
+
+
+func _copy_config(kind: String) -> void:
+	DisplayServer.clipboard_set(build_config(kind))
+	var where: String = {
+		"json": "Paste into .mcp.json in your project root (Claude Code), or use the CLI command for a user-wide setup.",
+		"desktop": "Paste into claude_desktop_config.json (Claude Desktop > Settings > Developer > Edit Config).",
+		"cli": "Run this in a terminal to register the server for Claude Code.",
+		"http": "Run this in a terminal. Claude Code then talks to the editor directly; no Node.js or build step needed.",
+	}[kind]
+	var token_note := "" if (_token_file.button_pressed and kind != "http") else " It contains your bridge token; keep it out of version control."
+	_info.text = "Copied. " + where + token_note
+
+
+# ---------------------------------------------------------------- Claude subscription sign-in
+
+func _refresh_claude_status() -> void:
+	_cc_status.text = "Checking…"
+	var st: Dictionary = await ClaudeCodeSession.auth_status(get_tree(), _cc_path.text.strip_edges())
+	if not is_instance_valid(_cc_status):
+		return
+	if not st.installed:
+		_cc_status.text = "Claude Code is not installed. Install it with: npm install -g @anthropic-ai/claude-code (or see \"Install Claude Code…\"), then click Refresh."
+		_cc_signin.disabled = true
+	elif st.logged_in:
+		var plan := str(st.subscription).capitalize()
+		var how := ("Claude %s plan" % plan) if st.method == "claude.ai" else str(st.method)
+		_cc_status.text = "Signed in as %s (%s)." % [st.email, how]
+		if st.method != "claude.ai":
+			_cc_status.text += " This account uses API billing, not a Claude subscription; sign in again to switch."
+		_cc_signin.text = "Sign in again"
+		_cc_signin.disabled = false
+	else:
+		_cc_status.text = "Not signed in. Click \"Sign in with Claude\" to open Claude's sign-in page in your browser."
+		_cc_signin.text = "Sign in with Claude"
+		_cc_signin.disabled = false
+	return
+
+
+func _on_claude_sign_in() -> void:
+	var pid := ClaudeCodeSession.start_login(_cc_path.text.strip_edges())
+	if pid <= 0:
+		_cc_status.text = "Could not start Claude Code. Is it installed?"
+		return
+	_cc_status.text = "Finish signing in in your browser (a Claude Code window shows the progress)…"
+	# Poll until the login completes or the login window is closed.
+	_login_poll += 1
+	var my_poll := _login_poll
+	var deadline := Time.get_ticks_msec() + 300000
+	while Time.get_ticks_msec() < deadline and my_poll == _login_poll and is_inside_tree():
+		await get_tree().create_timer(2.0).timeout
+		if not OS.is_process_running(pid):
+			break
+		var st: Dictionary = await ClaudeCodeSession.auth_status(get_tree(), _cc_path.text.strip_edges())
+		if st.get("logged_in", false) and st.get("method", "") == "claude.ai":
+			break
+	if my_poll == _login_poll and is_inside_tree():
+		_refresh_claude_status()

@@ -1,0 +1,431 @@
+@tool
+extends RefCounted
+## In-editor integration tests for the GodotPilot tools. Run with:
+##   node scripts/godot-test.mjs editor_tests.gd
+## The plugin loads this via --godot-pilot-test and calls run(plugin).
+
+var plugin: EditorPlugin
+var passes := 0
+var failures: Array[String] = []
+
+
+func run(p: EditorPlugin) -> void:
+	plugin = p
+	for i in 10:
+		await plugin.get_tree().process_frame
+	var efs := EditorInterface.get_resource_filesystem()
+	while efs.is_scanning():
+		await plugin.get_tree().process_frame
+	print("\n=== GodotPilot editor tests (Godot %s) ===" % Engine.get_version_info().string)
+	await _test_registry()
+	await _test_paths()
+	await _test_project_and_docs()
+	await _test_scene_and_nodes()
+	await _test_undo_redo()
+	await _test_scripts()
+	await _test_files()
+	await _test_signals_and_instances()
+	await _test_approval()
+	await _test_logs_and_capture()
+	print("\n=== %d passed, %d failed ===" % [passes, failures.size()])
+	for f in failures:
+		print("FAILED: ", f)
+	plugin.get_tree().quit(1 if not failures.is_empty() else 0)
+
+
+# ---------------------------------------------------------------- helpers
+
+func t(tool_name: String, args: Dictionary = {}) -> Dictionary:
+	return await plugin.executor.execute(tool_name, args, "mcp")
+
+
+func check(cond: bool, what: String, detail: Variant = null) -> void:
+	if cond:
+		passes += 1
+		print("  ok   ", what)
+	else:
+		failures.append(what + ("" if detail == null else "  -> " + str(detail)))
+		print("  FAIL ", what, "" if detail == null else "  -> " + str(detail))
+
+
+func ok(r: Dictionary, what: String) -> bool:
+	check(r.get("ok", false), what, r.get("error"))
+	return r.get("ok", false)
+
+
+func root() -> Node:
+	return EditorInterface.get_edited_scene_root()
+
+
+func scene_history() -> UndoRedo:
+	var ur := plugin.get_undo_redo()
+	return ur.get_history_undo_redo(ur.get_object_history_id(root()))
+
+
+func global_history() -> UndoRedo:
+	var ur := plugin.get_undo_redo()
+	return ur.get_history_undo_redo(EditorUndoRedoManager.GLOBAL_HISTORY)
+
+
+# ---------------------------------------------------------------- tests
+
+func _test_registry() -> void:
+	print("\n-- registry")
+	var names: Array = plugin.registry.names()
+	for required in ["get_project_info", "list_files", "read_file", "write_file", "get_open_scene", "open_scene",
+			"create_scene", "save_scene", "add_node", "remove_node", "rename_node", "reparent_node",
+			"duplicate_node", "get_node_properties", "set_node_property", "instance_scene", "create_script",
+			"attach_script", "connect_signal", "get_class_docs", "run_project", "run_current_scene",
+			"stop_project", "get_output_log", "validate_script", "capture_viewport", "get_selection", "set_selection"]:
+		check(required in names, "tool registered: " + required)
+	for d in plugin.registry.list():
+		check(d.kind in ["read", "write"] and d.input_schema.get("type") == "object" and d.description != "", "schema ok: " + d.name)
+	var bad: Dictionary = await t("add_node", {})
+	check(not bad.ok and "missing required" in bad.error, "missing argument rejected", bad.error)
+	var unknown: Dictionary = await t("no_such_tool", {})
+	check(not unknown.ok, "unknown tool rejected")
+
+
+func _test_paths() -> void:
+	print("\n-- path validation")
+	for p in ["res://../outside.txt", "C:/Windows/win.ini", "/etc/passwd", "res://a/../../b.txt", "user://x.txt"]:
+		var r: Dictionary = await t("read_file", {"path": p})
+		check(not r.ok, "read rejected: " + p, r.get("error"))
+	var r2: Dictionary = await t("write_file", {"path": "res://.godot/evil.cfg", "content": "x"})
+	check(not r2.ok, "write into .godot rejected")
+	var r3: Dictionary = await t("write_file", {"path": "res://addons/godot_pilot/plugin.gd", "content": "x"})
+	check(not r3.ok, "write into the addon rejected")
+	var r4: Dictionary = await t("write_file", {"path": "res://evil.exe", "content": "x"})
+	check(not r4.ok, "binary extension rejected")
+
+
+func _test_project_and_docs() -> void:
+	print("\n-- project info and docs")
+	var info: Dictionary = await t("get_project_info")
+	if ok(info, "get_project_info"):
+		check(info.result.name == "GodotPilot Demo", "project name", info.result.name)
+		check(info.result.autoloads.has("GodotPilotRuntime"), "autoloads listed")
+		check(str(info.result.godot_version).begins_with("4."), "godot version")
+	var docs: Dictionary = await t("get_class_docs", {"class_name": "CharacterBody2D"})
+	if ok(docs, "get_class_docs CharacterBody2D"):
+		var joined := " ".join(docs.result.methods)
+		check(joined.contains("move_and_slide()"), "move_and_slide documented")
+		check(docs.result.inherits.has("PhysicsBody2D"), "inheritance chain")
+	var inh: Dictionary = await t("get_class_docs", {"class_name": "Sprite2D", "include_inherited": true, "filter": "position"})
+	check(inh.ok and inh.result.properties.any(func(p: Dictionary) -> bool: return p.name == "position"), "inherited filter finds position")
+	var renamed: Dictionary = await t("get_class_docs", {"class_name": "KinematicBody2D"})
+	check(not renamed.ok and renamed.result.godot4_name == "CharacterBody2D", "Godot 3 name maps to Godot 4", renamed.get("result"))
+	var typo: Dictionary = await t("get_class_docs", {"class_name": "CharacterBody2d"})
+	check(not typo.ok and "CharacterBody2D" in typo.result.did_you_mean, "typo suggests the right class", typo.get("result"))
+
+
+func _test_scene_and_nodes() -> void:
+	print("\n-- scenes and nodes")
+	var none: Dictionary = await t("add_node", {"type": "Node2D"})
+	if root() == null:
+		check(not none.ok, "add_node without a scene fails cleanly")
+	var cs: Dictionary = await t("create_scene", {"path": "res://test/player.tscn", "root_type": "CharacterBody2D", "root_name": "Player"})
+	ok(cs, "create_scene")
+	check(root() != null and root().scene_file_path == "res://test/player.tscn", "created scene is open")
+	var dup: Dictionary = await t("create_scene", {"path": "res://test/player.tscn", "root_type": "Node2D"})
+	check(not dup.ok, "create_scene refuses to overwrite")
+	var bad_type: Dictionary = await t("create_scene", {"path": "res://test/x.tscn", "root_type": "Resource"})
+	check(not bad_type.ok, "create_scene rejects non-Node root")
+
+	var shape: Dictionary = await t("add_node", {"type": "CollisionShape2D", "properties": {"shape": {"_type": "RectangleShape2D", "size": [32, 48]}}})
+	ok(shape, "add_node CollisionShape2D with inline shape")
+	var sprite: Dictionary = await t("add_node", {"type": "Sprite2D", "name": "Sprite", "properties": {"texture": "res://icon.svg", "modulate": "#ff8800", "position": [0, -4]}})
+	ok(sprite, "add_node Sprite2D with texture")
+	var cam: Dictionary = await t("add_node", {"parent": ".", "type": "Camera2D", "properties": {"zoom": {"x": 2, "y": 2}, "position_smoothing_enabled": true}})
+	ok(cam, "add_node Camera2D")
+	var bad_prop: Dictionary = await t("add_node", {"type": "Sprite2D", "properties": {"position": "nope"}})
+	check(not bad_prop.ok, "bad property value rejected", bad_prop.error)
+	var bad_class: Dictionary = await t("add_node", {"type": "KinematicBody2D"})
+	check(not bad_class.ok, "Godot 3 class rejected")
+	check(root().get_child_count() == 3, "three children", root().get_child_count())
+
+	var cshape := root().get_node_or_null("CollisionShape2D") as CollisionShape2D
+	check(cshape != null and cshape.shape is RectangleShape2D and cshape.shape.size == Vector2(32, 48), "shape created with size")
+	check(cshape != null and cshape.owner == root(), "new node owned by scene root")
+	var spr := root().get_node_or_null("Sprite") as Sprite2D
+	check(spr != null and spr.texture != null and spr.modulate.is_equal_approx(Color("#ff8800")), "sprite texture and color")
+
+	var props: Dictionary = await t("get_node_properties", {"path": "CollisionShape2D", "filter": "shape"})
+	if ok(props, "get_node_properties"):
+		var entry: Dictionary = props.result.properties.filter(func(p: Dictionary) -> bool: return p.name == "shape")[0]
+		check(entry.value._type == "RectangleShape2D" and entry.value.size == [32.0, 48.0], "inline shape reported", entry.value)
+	var changed: Dictionary = await t("get_node_properties", {"path": "Sprite", "changed_only": true})
+	check(changed.ok and changed.result.properties.size() >= 2 and changed.result.properties.size() < 10, "changed_only filters", changed.result.properties.size() if changed.ok else changed.error)
+
+	var set1: Dictionary = await t("set_node_property", {"path": ".", "property": "position", "value": [100, 50]})
+	ok(set1, "set_node_property position")
+	check(root().position == Vector2(100, 50), "position applied")
+	var set2: Dictionary = await t("set_node_property", {"path": "Player/Sprite", "properties": {"visible": false, "position:y": 12, "z_index": 3}})
+	ok(set2, "set several properties incl. indexed")
+	check(not spr.visible and spr.position.y == 12 and spr.z_index == 3, "multi-set applied")
+	var set_enum: Dictionary = await t("set_node_property", {"path": ".", "property": "motion_mode", "value": "Floating"})
+	ok(set_enum, "enum by name")
+	check((root() as CharacterBody2D).motion_mode == CharacterBody2D.MOTION_MODE_FLOATING, "enum value applied")
+	var set_bad: Dictionary = await t("set_node_property", {"path": ".", "property": "not_a_prop", "value": 1})
+	check(not set_bad.ok, "unknown property rejected")
+	# A child named like the root must be reachable by its name.
+	await t("add_node", {"type": "Node2D", "name": "Player"})
+	var same: Dictionary = await t("set_node_property", {"path": "Player", "property": "visible", "value": false})
+	check(same.ok and same.result.path == "Player" and root().visible and not root().get_node("Player").visible, "child named like the root wins", same.get("result"))
+	await t("remove_node", {"path": "Player"})
+	var missing: Dictionary = await t("set_node_property", {"path": "Nope", "property": "visible", "value": true})
+	check(not missing.ok and "not found" in missing.error, "missing node reported")
+
+	var tree: Dictionary = await t("get_open_scene")
+	if ok(tree, "get_open_scene"):
+		var kids: Array = tree.result.tree.children
+		check(kids.size() == 3 and kids[0].path == "CollisionShape2D", "tree lists children with paths", kids.map(func(k: Dictionary) -> String: return k.path))
+		check(tree.result.tree.props.has("position"), "tree shows changed props")
+
+	var sel: Dictionary = await t("set_selection", {"paths": ["Sprite", "Camera2D"]})
+	ok(sel, "set_selection")
+	var got: Dictionary = await t("get_selection")
+	check(got.ok and got.result.selected.size() == 2, "get_selection", got.get("result"))
+
+	var save: Dictionary = await t("save_scene")
+	ok(save, "save_scene")
+	var text := FileAccess.get_file_as_string("res://test/player.tscn")
+	check(text.contains("RectangleShape2D") and text.contains("Camera2D"), "saved file contains nodes")
+
+
+func _test_undo_redo() -> void:
+	print("\n-- undo / redo")
+	var r := root()
+	var hist := scene_history()
+	var before := r.get_child_count()
+	await t("add_node", {"type": "Node2D", "name": "Temp"})
+	check(r.has_node("Temp"), "Temp added")
+	hist.undo()
+	check(not r.has_node("Temp"), "undo removes added node")
+	hist.redo()
+	check(r.has_node("Temp") and r.get_node("Temp").owner == r, "redo re-adds with owner")
+
+	await t("rename_node", {"path": "Temp", "new_name": "Renamed"})
+	check(r.has_node("Renamed"), "rename")
+	hist.undo()
+	check(r.has_node("Temp"), "undo rename")
+	hist.redo()
+
+	var child: Dictionary = await t("add_node", {"parent": "Renamed", "type": "Marker2D", "name": "Mark"})
+	ok(child, "nested add")
+	var dupr: Dictionary = await t("duplicate_node", {"path": "Renamed", "new_name": "Copy"})
+	ok(dupr, "duplicate_node")
+	check(r.has_node("Copy/Mark") and r.get_node("Copy/Mark").owner == r, "duplicate keeps children owned")
+	hist.undo()
+	check(not r.has_node("Copy"), "undo duplicate")
+	hist.redo()
+
+	var rep: Dictionary = await t("reparent_node", {"path": "Copy", "new_parent": "Renamed"})
+	ok(rep, "reparent_node")
+	check(r.has_node("Renamed/Copy/Mark") and r.get_node("Renamed/Copy/Mark").owner == r, "reparent keeps owners")
+	hist.undo()
+	check(r.has_node("Copy") and r.get_node("Copy").owner == r and r.get_node("Copy/Mark").owner == r, "undo reparent restores owners")
+	var self_rep: Dictionary = await t("reparent_node", {"path": "Renamed", "new_parent": "Renamed/Mark"})
+	check(not self_rep.ok, "reparent into own child rejected")
+
+	var rem: Dictionary = await t("remove_node", {"path": "Renamed"})
+	ok(rem, "remove_node")
+	check(not r.has_node("Renamed"), "removed")
+	hist.undo()
+	check(r.has_node("Renamed/Mark") and r.get_node("Renamed/Mark").owner == r, "undo remove restores subtree with owners")
+	var rem_root: Dictionary = await t("remove_node", {"path": "."})
+	check(not rem_root.ok, "removing root rejected")
+
+	var pos: Vector2 = r.position
+	await t("set_node_property", {"path": ".", "property": "position", "value": [7, 8]})
+	hist.undo()
+	check(r.position == pos, "undo set_node_property")
+
+	await t("remove_node", {"path": "Renamed"})
+	await t("remove_node", {"path": "Copy"})
+	check(r.get_child_count() == before, "cleanup back to original child count", r.get_child_count())
+
+
+func _test_scripts() -> void:
+	print("\n-- scripts")
+	var cs: Dictionary = await t("create_script", {"path": "res://test/player.gd", "template": "topdown_2d", "attach_to": "."})
+	ok(cs, "create_script topdown_2d + attach")
+	check(cs.ok and cs.result.valid, "template is valid", cs.get("result"))
+	check(root().get_script() != null and root().get_script().resource_path == "res://test/player.gd", "script attached")
+	scene_history().undo()
+	check(root().get_script() == null, "undo attach")
+	scene_history().redo()
+	for tpl in ["default", "empty", "platformer_2d"]:
+		var r: Dictionary = await t("create_script", {"path": "res://test/tpl_%s.gd" % tpl, "template": tpl, "extends": "CharacterBody2D" if tpl != "default" else "Node2D"})
+		check(r.ok and r.result.valid, "template valid: " + tpl, r)
+	var r3d: Dictionary = await t("create_script", {"path": "res://test/tpl_3d.gd", "template": "character_3d"})
+	check(r3d.ok and r3d.result.valid, "template valid: character_3d", r3d)
+
+	var bad: Dictionary = await t("validate_script", {"source": "extends Node\n\nfunc _ready() -> void:\n\tvar x := undefined_name + 1\n"})
+	if ok(bad, "validate_script on source"):
+		check(not bad.result.valid and bad.result.errors.size() > 0 and bad.result.errors[0].line == 4, "error reported on line 4", bad.result)
+	var good: Dictionary = await t("validate_script", {"path": "res://test/player.gd"})
+	check(good.ok and good.result.valid, "existing script validates", good)
+
+	var broken: Dictionary = await t("create_script", {"path": "res://test/broken.gd", "content": "extends Node\nfunc _ready(:\n", "attach_to": "Sprite"})
+	check(not broken.ok and FileAccess.file_exists("res://test/broken.gd"), "broken script created but not attached", broken.get("error"))
+	var attach_bad: Dictionary = await t("attach_script", {"node_path": "Sprite", "script_path": "res://test/player.gd"})
+	check(not attach_bad.ok, "attaching a CharacterBody2D script to a Sprite2D is rejected", attach_bad.get("error"))
+
+
+func _test_files() -> void:
+	print("\n-- files")
+	var w: Dictionary = await t("write_file", {"path": "res://test/notes.txt", "content": "one\ntwo\nthree\n"})
+	ok(w, "write_file new")
+	var r: Dictionary = await t("read_file", {"path": "res://test/notes.txt", "start_line": 2, "end_line": 3})
+	check(r.ok and r.result.content == "2: two\n3: three", "read_file range", r.get("result"))
+	await t("write_file", {"path": "res://test/notes.txt", "content": "changed"})
+	check(FileAccess.get_file_as_string("res://test/notes.txt") == "changed", "overwrite")
+	global_history().undo()
+	check(FileAccess.get_file_as_string("res://test/notes.txt") == "one\ntwo\nthree\n", "undo restores previous content")
+	global_history().undo()
+	check(not FileAccess.file_exists("res://test/notes.txt"), "undo of creation deletes the file")
+	global_history().redo()
+	check(FileAccess.file_exists("res://test/notes.txt"), "redo recreates")
+	var l: Dictionary = await t("list_files", {"extensions": ["tscn", "gd"]})
+	if ok(l, "list_files"):
+		check("res://test/player.tscn" in l.result.files and "res://test/player.gd" in l.result.files, "list contains test files")
+		check(not l.result.files.any(func(f: String) -> bool: return f.begins_with("res://addons/")), "addons excluded by default")
+	var g: Dictionary = await t("list_files", {"glob": "*player*"})
+	check(g.ok and g.result.files.size() >= 2, "glob filter", g.get("result"))
+
+	# Dotfiles and other extension-less text files.
+	FileAccess.open("res://.gitignore", FileAccess.WRITE).store_string("# Godot\n.godot/\n")
+	var gi: Dictionary = await t("read_file", {"path": "res://.gitignore"})
+	check(gi.ok and gi.result.content.contains(".godot/"), "read_file works on .gitignore", gi.get("error"))
+	var listed: Dictionary = await t("list_files", {"recursive": false})
+	check(listed.ok and "res://.gitignore" in listed.result.files, "list_files shows dotfiles", listed.get("result"))
+	var app: Dictionary = await t("edit_file", {"path": "res://.gitignore", "append": "addons/godot_pilot/"})
+	ok(app, "edit_file append to .gitignore")
+	check(FileAccess.get_file_as_string("res://.gitignore") == "# Godot\n.godot/\naddons/godot_pilot/\n", "appended on its own line", FileAccess.get_file_as_string("res://.gitignore"))
+	global_history().undo()
+	check(FileAccess.get_file_as_string("res://.gitignore") == "# Godot\n.godot/\n", "undo removes the appended line")
+	var rep: Dictionary = await t("edit_file", {"path": "res://.gitignore", "old_text": ".godot/", "new_text": ".godot/\n*.tmp"})
+	check(rep.ok and FileAccess.get_file_as_string("res://.gitignore").contains("*.tmp"), "edit_file replace", rep.get("error"))
+	var missing_text: Dictionary = await t("edit_file", {"path": "res://.gitignore", "old_text": "nope", "new_text": "x"})
+	check(not missing_text.ok and "not found" in missing_text.error, "edit_file reports text not found")
+	FileAccess.open("res://test/dupe.txt", FileAccess.WRITE).store_string("a\na\n")
+	var dupe: Dictionary = await t("edit_file", {"path": "res://test/dupe.txt", "old_text": "a", "new_text": "b"})
+	check(not dupe.ok and "2 times" in dupe.error, "ambiguous edit refused")
+	var all: Dictionary = await t("edit_file", {"path": "res://test/dupe.txt", "old_text": "a", "new_text": "b", "replace_all": true})
+	check(all.ok and FileAccess.get_file_as_string("res://test/dupe.txt") == "b\nb\n", "replace_all")
+	var newfile: Dictionary = await t("edit_file", {"path": "res://.editorconfig", "append": "root = true"})
+	check(newfile.ok and newfile.result.created, "append creates a missing file")
+	var lic: Dictionary = await t("write_file", {"path": "res://LICENSE", "content": "MIT\n"})
+	check(lic.ok, "write_file works on files without an extension", lic.get("error"))
+	var img: Dictionary = await t("read_file", {"path": "res://icon.svg.import"})
+	check(img.ok, "text metadata (.import) is still readable", img.get("error"))
+	var imp: Dictionary = await t("write_file", {"path": "res://icon.svg.import", "content": "x"})
+	check(not imp.ok, "writing .import files refused")
+	var git: Dictionary = await t("write_file", {"path": "res://.git/config", "content": "x"})
+	check(not git.ok, "writing inside .git refused")
+	var png := Image.create(2, 2, false, Image.FORMAT_RGBA8)
+	png.save_png("res://test/pixel.png")
+	var bin: Dictionary = await t("read_file", {"path": "res://test/pixel.png"})
+	check(not bin.ok and "binary" in bin.error, "binary files refused")
+	FileAccess.open("res://test/blob.dat", FileAccess.WRITE).store_buffer(PackedByteArray([1, 0, 2, 0]))
+	var blob: Dictionary = await t("read_file", {"path": "res://test/blob.dat"})
+	check(not blob.ok and "binary" in blob.error, "unknown binary detected by content")
+
+	# New assets are imported so the game can load them (no "No loader found").
+	var svg := "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\"><circle cx=\"32\" cy=\"32\" r=\"28\" fill=\"#e84\"/></svg>\n"
+	var ws: Dictionary = await t("write_file", {"path": "res://test/icon_auto.svg", "content": svg})
+	check(ws.ok and str(ws.result.get("hint", "")).contains("refresh_filesystem"), "writing an asset hints at importing it", ws.get("result"))
+	var deadline := Time.get_ticks_msec() + 20000
+	while not FileAccess.file_exists("res://test/icon_auto.svg.import") and Time.get_ticks_msec() < deadline:
+		await plugin.get_tree().process_frame
+	check(FileAccess.file_exists("res://test/icon_auto.svg.import"), "a new SVG is imported automatically")
+	await t("write_file", {"path": "res://test/icon_tool.svg", "content": svg})
+	var rf: Dictionary = await t("refresh_filesystem", {"paths": ["res://test/icon_tool.svg"]})
+	if ok(rf, "refresh_filesystem"):
+		var e: Dictionary = rf.result.files[0]
+		check(e.imported and e.loadable and e.type.contains("Texture"), "refresh_filesystem imports and confirms the asset loads", e)
+	var tex := load("res://test/icon_tool.svg") as Texture2D
+	check(tex != null and tex.get_width() == 64, "the imported SVG loads as a 64x64 texture")
+
+	# A script edited on disk must be picked up by the editor's cached resource.
+	await t("write_file", {"path": "res://test/player.gd", "content": FileAccess.get_file_as_string("res://test/player.gd") + "\nfunc ping() -> String:\n\treturn \"pong\"\n"})
+	check((load("res://test/player.gd") as Script).source_code.contains("func ping()"), "cached script refreshed after write")
+
+
+func _test_signals_and_instances() -> void:
+	print("\n-- signals, instancing, main scene")
+	var area: Dictionary = await t("add_node", {"type": "Area2D", "name": "Hitbox"})
+	ok(area, "add Area2D")
+	var c: Dictionary = await t("connect_signal", {"source": "Hitbox", "signal": "body_entered", "target": ".", "method": "_on_hitbox_body_entered"})
+	ok(c, "connect_signal")
+	check(c.ok and c.result.has("warning"), "missing method warned")
+	check(root().get_node("Hitbox").is_connected("body_entered", Callable(root(), "_on_hitbox_body_entered")), "signal connected")
+	var again: Dictionary = await t("connect_signal", {"source": "Hitbox", "signal": "body_entered", "target": ".", "method": "_on_hitbox_body_entered"})
+	check(not again.ok, "double connect rejected")
+	var bad_sig: Dictionary = await t("connect_signal", {"source": "Hitbox", "signal": "nope", "target": ".", "method": "x"})
+	check(not bad_sig.ok and bad_sig.result.available.has("body_entered"), "unknown signal lists alternatives")
+	scene_history().undo()
+	check(not root().get_node("Hitbox").is_connected("body_entered", Callable(root(), "_on_hitbox_body_entered")), "undo disconnects")
+	await t("save_scene")
+
+	var main: Dictionary = await t("create_scene", {"path": "res://test/main.tscn", "root_type": "Node2D"})
+	ok(main, "create main scene")
+	check(root().name == "Main", "root named from file")
+	var inst: Dictionary = await t("instance_scene", {"scene_path": "res://test/player.tscn", "properties": {"position": [200, 100]}})
+	ok(inst, "instance_scene")
+	var p := root().get_node_or_null("Player")
+	check(p != null and p.scene_file_path == "res://test/player.tscn" and p.owner == root(), "instance added with owner")
+	check(p != null and p.get_node("Sprite").owner == p, "instance internals keep their owner")
+	var self_inst: Dictionary = await t("instance_scene", {"scene_path": "res://test/main.tscn"})
+	check(not self_inst.ok, "self-instancing rejected")
+	ok(await t("save_scene"), "save main")
+	var ms: Dictionary = await t("set_main_scene", {"path": "res://test/main.tscn"})
+	ok(ms, "set_main_scene")
+	check(ProjectSettings.get_setting("application/run/main_scene") == "res://test/main.tscn", "main scene set")
+	var open: Dictionary = await t("open_scene", {"path": "res://test/player.tscn"})
+	ok(open, "open_scene")
+	check(root().scene_file_path == "res://test/player.tscn", "player scene active again")
+
+
+func _test_approval() -> void:
+	print("\n-- approvals")
+	var ex: RefCounted = plugin.executor
+	var old_handler: Callable = ex.approval_handler
+	var asked: Array = []
+	ex.approval_handler = func(info: Dictionary) -> String:
+		asked.append(info.name)
+		return "reject"
+	var Settings = load("res://addons/godot_pilot/settings.gd")
+	var old_auto: Variant = Settings.get_value("auto_approve")
+	Settings.set_value("auto_approve", false)
+	var r: Dictionary = await ex.execute("add_node", {"type": "Node2D"}, "chat")
+	check(not r.ok and "rejected" in r.error and asked == ["add_node"], "chat write call asks and can be rejected")
+	var read: Dictionary = await ex.execute("get_open_scene", {}, "chat")
+	check(read.ok and asked.size() == 1, "read tools never ask")
+	var mcp: Dictionary = await ex.execute("set_selection", {"paths": []}, "mcp")
+	check(mcp.ok and asked.size() == 1, "MCP calls skip approval by default")
+	ex.approval_handler = func(_info: Dictionary) -> String: return "always"
+	await ex.execute("set_selection", {"paths": []}, "chat")
+	ex.approval_handler = func(_info: Dictionary) -> String:
+		asked.append("again")
+		return "reject"
+	var r2: Dictionary = await ex.execute("set_selection", {"paths": []}, "chat")
+	check(r2.ok and not "again" in asked, "always-allow lasts for the session")
+	ex.reset_session_approvals()
+	ex.approval_handler = old_handler
+	Settings.set_value("auto_approve", old_auto)
+
+
+func _test_logs_and_capture() -> void:
+	print("\n-- logs, capture, run")
+	var out_log: Dictionary = await t("get_output_log", {"max_lines": 20})
+	ok(out_log, "get_output_log")
+	var errs: Dictionary = await t("get_output_log", {"errors_only": true})
+	ok(errs, "get_output_log errors_only")
+	var cap: Dictionary = await t("capture_viewport", {"target": "2d"})
+	check(cap.ok or "no image" in str(cap.error), "capture_viewport 2d works or fails cleanly (headless)", cap.get("error"))
+	var game: Dictionary = await t("capture_viewport", {"target": "game"})
+	check(not game.ok and "not running" in game.error, "game capture without a running game fails cleanly")
+	var stop: Dictionary = await t("stop_project")
+	check(stop.ok, "stop_project when idle")
