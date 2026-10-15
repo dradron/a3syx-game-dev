@@ -102,6 +102,17 @@ func run(p: EditorPlugin) -> void:
 	await _frames(20)
 	_save(_crop(win, dock), "dock-codeblock.png")
 
+	# A comparison table, and the model picker popover open.
+	dock._new_chat()
+	dock._messages.add_user("compare the jump options")
+	var table_reply = dock._messages.add_assistant()
+	table_reply.set_text("Here's how the options compare:\n\n| Option | Feel | Effort |\n|---|---|---|\n| Fixed jump | Simple, predictable | Low |\n| Variable jump | Hold for higher | Medium |\n| Coyote time | Forgiving at edges | Low |\n\nI'd start with **variable jump**.")
+	await _frames(20)
+	dock._model_select.pressed.emit()
+	await _frames(20)
+	_save(_crop_with_popover(win, dock), "dock-table-picker.png")
+	dock._model_select._close()
+
 	# 3. Settings dialog, showing Claude subscription mode (with a placeholder account).
 	Settings.set_value("provider", "claude_code")
 	dock._settings_dialog.open()
@@ -122,6 +133,13 @@ func _crop(win: Window, c: Control) -> Image:
 	var r := Rect2i(c.get_global_rect())
 	r = r.intersection(Rect2i(Vector2i.ZERO, img.get_size()))
 	return img.get_region(r)
+
+
+## The dock plus some room to its left, so a popover that sticks out is visible too.
+func _crop_with_popover(win: Window, c: Control) -> Image:
+	var img := win.get_texture().get_image()
+	var r := Rect2i(c.get_global_rect()).grow_side(SIDE_LEFT, 60)
+	return img.get_region(r.intersection(Rect2i(Vector2i.ZERO, img.get_size())))
 
 
 func _save(img: Image, file: String) -> void:

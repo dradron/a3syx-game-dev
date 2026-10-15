@@ -8,6 +8,7 @@ const AgentLoop = preload("../agent/agent_loop.gd")
 const MessageView = preload("message_view.gd")
 const SettingsDialog = preload("settings_dialog.gd")
 const ClaudeCodeSession = preload("../agent/claude_code_session.gd")
+const ModelPicker = preload("model_picker.gd")
 
 const CHAT_DIR := "user://godot_pilot/chats"
 const MAX_HISTORY_MENU := 25
@@ -25,7 +26,7 @@ var plugin: EditorPlugin
 var agent: RefCounted
 
 var _scale := 1.0
-var _model_select: OptionButton
+var _model_select: ModelPicker
 var _new_btn: Button
 var _history_btn: MenuButton
 var _settings_btn: Button
@@ -106,6 +107,7 @@ func _ready() -> void:
 	get_window().files_dropped.connect(_on_os_files_dropped)
 	set_process(false)
 	_refresh_models()
+	_apply_text_size()
 	_restore_last_chat()
 
 
@@ -181,8 +183,9 @@ func _build_ui() -> void:
 	_history_btn.about_to_popup.connect(_fill_history_menu)
 	_history_btn.get_popup().id_pressed.connect(_on_history_chosen)
 	top.add_child(_history_btn)
-	_settings_btn = _icon_button("Tools", "⚙", "Settings")
-	_settings_btn.flat = true
+	_settings_btn = GearButton.new()
+	_settings_btn.tooltip_text = "Settings"
+	_settings_btn.custom_minimum_size = Vector2(28, 28) * _scale
 	_settings_btn.pressed.connect(func() -> void: _settings_dialog.open())
 	top.add_child(_settings_btn)
 
@@ -201,6 +204,7 @@ func _build_ui() -> void:
 	_messages = MessageView.new()
 	_messages.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	pad.add_child(_messages)
+	_messages.set_text_size(int(Settings.get_value("ui/font_size")))
 	_scroll.get_v_scroll_bar().changed.connect(_on_scroll_range_changed)
 	_scroll.get_v_scroll_bar().value_changed.connect(_on_scroll_value_changed)
 
@@ -279,10 +283,7 @@ func _build_ui() -> void:
 	pm.id_pressed.connect(_on_plus_item)
 	_plus_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	bar.add_child(_plus_btn)
-	_model_select = OptionButton.new()
-	_model_select.flat = true
-	_model_select.clip_text = true
-	_model_select.fit_to_longest_item = false
+	_model_select = ModelPicker.new()
 	_model_select.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_model_select.custom_minimum_size.x = 60 * _scale
 	_model_select.add_theme_font_size_override("font_size", int(12 * _scale))
@@ -670,6 +671,38 @@ static func _texture_from_base64(data: String) -> Texture2D:
 	return ImageTexture.create_from_image(img)
 
 
+## Settings button: a gear drawn by hand (Godot has no stock gear icon on every version).
+class GearButton:
+	extends Button
+
+	func _init() -> void:
+		flat = true
+		for state in ["normal", "hover", "pressed", "disabled", "focus", "hover_pressed"]:
+			add_theme_stylebox_override(state, StyleBoxEmpty.new())
+		mouse_entered.connect(queue_redraw)
+		mouse_exited.connect(queue_redraw)
+
+	func _draw() -> void:
+		var d := minf(size.x, size.y)
+		var c := size * 0.5
+		if is_hovered():
+			draw_circle(c, d * 0.5, Color(1, 1, 1, 0.1))
+		var ink := Color(1, 1, 1, 0.9 if is_hovered() else 0.72)
+		var teeth := 8
+		var r_out := d * 0.34
+		var r_in := d * 0.25
+		var pts := PackedVector2Array()
+		for i in teeth * 4:
+			# Each tooth: two points on the outer radius, two on the inner one.
+			var a := TAU * float(i) / float(teeth * 4) - PI / 2.0
+			var r := r_out if (i % 4) in [0, 1] else r_in
+			pts.append(c + Vector2(cos(a), sin(a)) * r)
+		pts.append(pts[0])
+		var w := maxf(1.5, d * 0.07)
+		draw_polyline(pts, ink, w, true)
+		draw_arc(c, d * 0.11, 0.0, TAU, 24, ink, w, true)
+
+
 ## "+" menu button drawn by hand so the plus is exactly centred (a font glyph sits off-centre).
 class PlusButton:
 	extends MenuButton
@@ -733,12 +766,12 @@ class SendButton:
 			return
 		# Paper plane, tilted up and to the right like a "send" icon, optically centred.
 		var k := d * 0.5
-		var o := c + Vector2(-d * 0.03, d * 0.03)
+		var o := c + Vector2(d * 0.04, 0)  # nudged right so it looks optically centred
 		var shape := [
-			Vector2(0.44, -0.44),   # nose (top right)
-			Vector2(-0.48, -0.06),  # left wing tip
-			Vector2(-0.06, 0.06),   # tail notch
-			Vector2(0.06, 0.48),    # bottom wing tip
+			Vector2(0.48, 0.0),     # nose, pointing right
+			Vector2(-0.42, -0.40),  # upper wing tip
+			Vector2(-0.18, 0.0),    # tail notch
+			Vector2(-0.42, 0.40),   # lower wing tip
 		]
 		var pts := PackedVector2Array()
 		for v: Vector2 in shape:
@@ -838,6 +871,14 @@ func _on_model_selected(index: int) -> void:
 func _on_settings_saved() -> void:
 	_refresh_models()
 	_auto_approve.set_pressed_no_signal(bool(Settings.get_value("auto_approve")))
+	_apply_text_size()
+
+
+## Chat text size from settings: the transcript and the input box.
+func _apply_text_size() -> void:
+	var px := int(Settings.get_value("ui/font_size"))
+	_messages.set_text_size(px)
+	_prompt.add_theme_font_size_override("font_size", int(px * _scale))
 
 
 ## Quick toggle for the "Auto-approve" setting. Turning it on also approves whatever is waiting.

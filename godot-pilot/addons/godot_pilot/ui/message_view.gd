@@ -14,13 +14,41 @@ const TEXT_COLOR := Color(0.88, 0.89, 0.92)
 const MUTED := Color(0.58, 0.62, 0.7)
 
 var _scale := 1.0
+var _editor_scale := 1.0
+var _text_factor := 1.0
 var _working: WorkingRow = null
 
 
 func _ready() -> void:
 	if Engine.is_editor_hint() and EditorInterface.get_base_control() != null:
-		_scale = EditorInterface.get_editor_scale()
+		_editor_scale = EditorInterface.get_editor_scale()
+	_scale = _editor_scale * _text_factor
 	add_theme_constant_override("separation", int(10 * _scale))
+
+
+## Chat text size in pixels (14 = default). Rescales what is already on screen too.
+func set_text_size(px: int) -> void:
+	var factor := clampf(px / 14.0, 0.5, 2.0)
+	var new_scale := _editor_scale * factor
+	var ratio := new_scale / _scale if _scale > 0.0 else 1.0
+	_text_factor = factor
+	_scale = new_scale
+	if absf(ratio - 1.0) > 0.001:
+		rescale_fonts(self, ratio)
+	add_theme_constant_override("separation", int(10 * _scale))
+
+
+const FONT_SIZE_KEYS := ["font_size", "normal_font_size", "bold_font_size", "italics_font_size", "bold_italics_font_size", "mono_font_size"]
+
+
+## Multiplies every font size override below node by ratio.
+static func rescale_fonts(node: Node, ratio: float) -> void:
+	for c in node.get_children():
+		if c is Control:
+			for key: String in FONT_SIZE_KEYS:
+				if (c as Control).has_theme_font_size_override(key):
+					(c as Control).add_theme_font_size_override(key, maxi(6, roundi((c as Control).get_theme_font_size(key) * ratio)))
+		rescale_fonts(c, ratio)
 
 
 func clear_messages() -> void:
@@ -220,14 +248,19 @@ class AssistantBubble:
 					_parts[j].node.queue_free()
 					_parts.remove_at(j)
 			if i >= _parts.size():
-				var node: Control = Widgets.rich("", _scale) if b.type == "text" else CodeBox.new()
+				var node: Control
 				if b.type == "code":
+					node = CodeBox.new()
 					(node as CodeBox).setup(_scale)
+				else:
+					node = Widgets.rich("", _scale)  # text and tables are both rich text
 				panel.add_child(node)
 				_parts.append({"type": b.type, "node": node})
 			var n: Control = _parts[i].node
 			if b.type == "text":
 				(n as RichTextLabel).text = Markdown.to_bbcode(b.text)
+			elif b.type == "table":
+				(n as RichTextLabel).text = Markdown.table_bbcode(b.rows)
 			else:
 				(n as CodeBox).set_code(b.code, b.lang)
 		for j in range(_parts.size() - 1, blocks.size() - 1, -1):
@@ -664,6 +697,8 @@ class WorkingRow:
 class Widgets:
 	static func rich(bbcode: String, scale: float = 1.0) -> RichTextLabel:
 		var l := RichTextLabel.new()
+		for key in ["normal_font_size", "bold_font_size", "italics_font_size", "bold_italics_font_size", "mono_font_size"]:
+			l.add_theme_font_size_override(key, int(14 * scale))
 		l.bbcode_enabled = true
 		l.fit_content = true
 		l.selection_enabled = true

@@ -28,7 +28,8 @@ static func to_bbcode(md: String) -> String:
 	return "\n".join(out)
 
 
-## Splits Markdown into prose and fenced code: [{type: "text", text}, {type: "code", lang, code}].
+## Splits Markdown into prose, fenced code and tables:
+## [{type: "text", text}, {type: "code", lang, code}, {type: "table", rows: [[cells], ...]}].
 ## An unterminated fence (while a reply is still streaming) is returned as code too.
 static func split_blocks(md: String) -> Array:
 	var out: Array = []
@@ -36,8 +37,24 @@ static func split_blocks(md: String) -> Array:
 	var code := PackedStringArray()
 	var lang := ""
 	var in_code := false
-	for line in md.split("\n"):
+	var lines := md.split("\n")
+	var i := -1
+	while i < lines.size() - 1:
+		i += 1
+		var line := lines[i]
 		var t := line.strip_edges()
+		# A table: a "| a | b |" row followed by a "|---|---|" separator row.
+		if not in_code and t.begins_with("|") and i + 1 < lines.size() and is_table_separator(lines[i + 1]):
+			if "\n".join(prose).strip_edges() != "":
+				out.append({"type": "text", "text": "\n".join(prose).strip_edges()})
+			prose = PackedStringArray()
+			var rows: Array = [table_cells(t)]
+			i += 1
+			while i + 1 < lines.size() and lines[i + 1].strip_edges().begins_with("|"):
+				i += 1
+				rows.append(table_cells(lines[i].strip_edges()))
+			out.append({"type": "table", "rows": rows})
+			continue
 		if t.begins_with("```"):
 			if in_code:
 				out.append({"type": "code", "lang": lang, "code": "\n".join(code)})
@@ -107,3 +124,36 @@ static func _inline(line: String) -> String:
 static func _replace_first(s: String, what: String, with: String) -> String:
 	var i := s.find(what)
 	return s if i == -1 else s.substr(0, i) + with + s.substr(i + what.length())
+
+
+static func is_table_separator(line: String) -> bool:
+	var t := line.strip_edges()
+	return t.contains("-") and RegEx.create_from_string("^\\|?\\s*:?-{2,}:?\\s*(\\|\\s*:?-{2,}:?\\s*)*\\|?$").search(t) != null
+
+
+## "| a | b \| c |" -> ["a", "b | c"]
+static func table_cells(row: String) -> Array:
+	var t := row.strip_edges().trim_prefix("|").trim_suffix("|").replace("\\|", "\u0003")
+	var cells: Array = []
+	for c in t.split("|"):
+		cells.append(c.strip_edges().replace("\u0003", "|"))
+	return cells
+
+
+## BBCode for a table: bold header row, striped body rows, thin cell borders.
+static func table_bbcode(rows: Array) -> String:
+	if rows.is_empty():
+		return ""
+	var cols := 0
+	for r in rows:
+		cols = maxi(cols, (r as Array).size())
+	var s := "[table=%d]" % cols
+	for ri in rows.size():
+		var r: Array = rows[ri]
+		var bg := "#ffffff1c" if ri == 0 else ("#ffffff08" if ri % 2 == 0 else "#00000000")
+		for ci in cols:
+			var cell := _inline(str(r[ci])) if ci < r.size() else ""
+			if ri == 0:
+				cell = "[b]%s[/b]" % cell
+			s += "[cell bg=%s border=#ffffff22] %s [/cell]" % [bg, cell]
+	return s + "[/table]"

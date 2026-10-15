@@ -31,6 +31,7 @@ const DEFAULTS := {
 	"auto_approve": false,
 	"response_style": "concise",
 	"git/allow_push": false,
+	"ui/font_size": 14,
 	"web_access": true,
 	"max_iterations": 25,
 	"tool_result_limit_kb": 20,
@@ -101,6 +102,9 @@ static func register_all() -> void:
 		elif key == "anthropic/effort":
 			info["hint"] = PROPERTY_HINT_ENUM
 			info["hint_string"] = ",".join(EFFORTS)
+		elif key == "ui/font_size":
+			info["hint"] = PROPERTY_HINT_RANGE
+			info["hint_string"] = "10,24,1"
 		elif key == "bridge/port" or key == "bridge/http_port":
 			info["hint"] = PROPERTY_HINT_RANGE
 			info["hint_string"] = "1024,65535,1"

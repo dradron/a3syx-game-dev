@@ -46,6 +46,9 @@ var _cc_signin: Button
 var _login_poll := 0
 var _auto_approve: CheckBox
 var _style: OptionButton
+var _allow_all: CheckBox
+var _font_size: SpinBox
+var _syncing := false
 var _allow_push: CheckBox
 var _web: CheckBox
 var _max_iter: SpinBox
@@ -124,15 +127,17 @@ func _build() -> void:
 	_api_key_row = _row(grid, "API key", _api_key)
 	_base_url = LineEdit.new()
 	_base_url_row = _row(grid, "Base URL", _base_url)
+	# One dropdown; "Custom model…" reveals a text field for an exact model id.
 	var model_box := HBoxContainer.new()
-	_model = LineEdit.new()
-	_model.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	model_box.add_child(_model)
 	_model_list = OptionButton.new()
 	_model_list.fit_to_longest_item = false
-	_model_list.custom_minimum_size.x = 28 * _scale
-	_model_list.item_selected.connect(func(i: int) -> void: _model.text = _model_list.get_item_text(i))
+	_model_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_model_list.item_selected.connect(_on_model_item)
 	model_box.add_child(_model_list)
+	_model = LineEdit.new()
+	_model.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_model.visible = false
+	model_box.add_child(_model)
 	_fetch_btn = Button.new()
 	_fetch_btn.text = "Fetch models"
 	_fetch_btn.pressed.connect(_fetch_models)
@@ -152,9 +157,21 @@ func _build() -> void:
 	_fallback.text = "Retry declined requests on Anthropic's fallback model"
 	_anthropic_rows.append_array(_row(grid, "Refusal fallback", _fallback))
 
+	grid = _section(root, "Appearance")
+	_font_size = _spin(10, 24, 1)
+	_font_size.suffix = "px"
+	_font_size.tooltip_text = "Size of the chat text, tool rows, code and the input box (default 14)."
+	_row(grid, "Chat text size", _font_size)
+
 	grid = _section(root, "Agent")
+	_allow_all = CheckBox.new()
+	_allow_all.text = "Allow everything: no confirmations, web access and git push on"
+	_allow_all.tooltip_text = "Turns on Auto-approve, Web access and Allow git push, and lets MCP clients act without asking.\nTurn it off to go back to the defaults (asks before changes, no push)."
+	_allow_all.toggled.connect(_on_allow_all_toggled)
+	_row(grid, "All permissions", _allow_all)
 	_auto_approve = CheckBox.new()
 	_auto_approve.text = "Run write tools without asking"
+	_auto_approve.toggled.connect(func(_on: bool) -> void: _sync_allow_all())
 	_row(grid, "Auto-approve", _auto_approve)
 	_style = OptionButton.new()
 	_style.add_item("Concise: short, straight to the point")
@@ -164,9 +181,11 @@ func _build() -> void:
 	_web = CheckBox.new()
 	_web.text = "Let GodotPilot search the web and read pages"
 	_row(grid, "Web access", _web)
+	_web.toggled.connect(func(_on: bool) -> void: _sync_allow_all())
 	_allow_push = CheckBox.new()
 	_allow_push.text = "Let GodotPilot push commits to GitHub (still asks first)"
 	_row(grid, "Allow git push", _allow_push)
+	_allow_push.toggled.connect(func(_on: bool) -> void: _sync_allow_all())
 	_max_iter = _spin(1, 200, 1)
 	_row(grid, "Max steps per message", _max_iter)
 	_limit_kb = _spin(1, 500, 1)
@@ -182,6 +201,7 @@ func _build() -> void:
 	_require_approval = CheckBox.new()
 	_require_approval.text = "Ask in the dock before MCP write calls"
 	_row(grid, "Approval", _require_approval)
+	_require_approval.toggled.connect(func(_on: bool) -> void: _sync_allow_all())
 	_token_file = CheckBox.new()
 	_token_file.text = "Write port + token to the user config folder for the MCP server"
 	_row(grid, "Token file", _token_file)
@@ -259,6 +279,8 @@ func _load_global() -> void:
 	_style.select(maxi(0, Settings.RESPONSE_STYLES.find(str(Settings.get_value("response_style")))))
 	_web.button_pressed = bool(Settings.get_value("web_access"))
 	_allow_push.button_pressed = bool(Settings.get_value("git/allow_push"))
+	_font_size.value = int(Settings.get_value("ui/font_size"))
+	_sync_allow_all()
 	_max_iter.value = int(Settings.get_value("max_iterations"))
 	_limit_kb.value = int(Settings.get_value("tool_result_limit_kb"))
 	_bridge_enabled.button_pressed = bool(Settings.get_value("bridge/enabled"))
@@ -319,10 +341,7 @@ func _select_provider(p: String) -> void:
 	_fetch_btn.visible = not cc
 	if cc:
 		_refresh_claude_status()
-	_model_list.clear()
-	for m in Settings.MODEL_PRESETS.get(p, []):
-		_model_list.add_item(m)
-	_model_list.visible = _model_list.item_count > 0
+	_fill_model_list(Settings.MODEL_PRESETS.get(p, []))
 	_model.placeholder_text = {"claude_code": "sonnet, opus, haiku or a full model id", "anthropic": "claude-sonnet-5-5", "openai": "e.g. a model id from your server", "ollama": "e.g. qwen2.5-coder:14b"}[p]
 
 
@@ -341,6 +360,7 @@ func _save() -> void:
 	Settings.set_value("response_style", Settings.RESPONSE_STYLES[_style.selected])
 	Settings.set_value("web_access", _web.button_pressed)
 	Settings.set_value("git/allow_push", _allow_push.button_pressed)
+	Settings.set_value("ui/font_size", int(_font_size.value))
 	Settings.set_value("max_iterations", int(_max_iter.value))
 	Settings.set_value("tool_result_limit_kb", int(_limit_kb.value))
 	var bridge_changed: bool = bool(Settings.get_value("bridge/enabled")) != _bridge_enabled.button_pressed \
@@ -369,13 +389,57 @@ func _fetch_models() -> void:
 	if not r.ok:
 		_info.text = "Could not fetch models: " + r.error
 		return
+	if _model.text == "" and not r.models.is_empty():
+		_model.text = str(r.models[0])
+	_fill_model_list(r.models)
+	_info.text = "Found %d models. Pick one from the Model list." % r.models.size()
+
+
+const CUSTOM_MODEL := "__custom__"
+
+
+## Fills the model dropdown with the given models plus the current one, then "Custom model…".
+func _fill_model_list(models: Array) -> void:
+	var current := _model.text.strip_edges()
+	var ids: Array = models.duplicate()
+	if current != "" and not current in ids:
+		ids.insert(0, current)
 	_model_list.clear()
-	for m in r.models:
-		_model_list.add_item(m)
-	_model_list.visible = _model_list.item_count > 0
-	_info.text = "Found %d models. Pick one from the list next to the model field." % r.models.size()
-	if _model.text == "" and _model_list.item_count > 0:
-		_model.text = _model_list.get_item_text(0)
+	for id in ids:
+		_model_list.add_item(_model_label(str(id)))
+		_model_list.set_item_metadata(_model_list.item_count - 1, str(id))
+	if ids.is_empty():
+		_model_list.add_item("(choose a model)")
+		_model_list.set_item_disabled(0, true)
+	_model_list.add_separator()
+	_model_list.add_item("Custom model…")
+	_model_list.set_item_metadata(_model_list.item_count - 1, CUSTOM_MODEL)
+	var idx := ids.find(current)
+	_model_list.select(idx if idx >= 0 else (0 if not ids.is_empty() else -1))
+	if idx < 0 and not ids.is_empty():
+		_model.text = str(ids[0])
+	_model.visible = false
+
+
+## "Opus 5.5 (opus)" for Claude names; other ids as they are.
+func _model_label(id: String) -> String:
+	var full := Settings.model_version(id) if _shown_provider == "claude_code" else id
+	var m := RegEx.create_from_string("^claude-([a-z]+)-(\\d+)(?:-(\\d+))?$").search(full)
+	if m == null:
+		return id
+	var pretty := "%s %s%s" % [m.get_string(1).capitalize(), m.get_string(2), ("." + m.get_string(3)) if m.get_string(3) != "" else ""]
+	return pretty if full == id else "%s (%s)" % [pretty, id]
+
+
+func _on_model_item(index: int) -> void:
+	var value := str(_model_list.get_item_metadata(index))
+	if value == CUSTOM_MODEL:
+		_model.visible = true
+		_model.grab_focus()
+		_model.select_all()
+	else:
+		_model.text = value
+		_model.visible = false
 
 
 # ---------------------------------------------------------------- MCP config
@@ -469,3 +533,27 @@ func _on_claude_sign_in() -> void:
 			break
 	if my_poll == _login_poll and is_inside_tree():
 		_refresh_claude_status()
+
+
+# ---------------------------------------------------------------- all permissions
+
+## One switch for every permission: on = never ask, web and push allowed; off = defaults.
+func _on_allow_all_toggled(on: bool) -> void:
+	if _syncing:
+		return
+	_syncing = true
+	_auto_approve.button_pressed = on
+	_web.button_pressed = true if on else bool(Settings.DEFAULTS["web_access"])
+	_allow_push.button_pressed = on
+	_require_approval.button_pressed = false if on else bool(Settings.DEFAULTS["bridge/require_approval"])
+	_syncing = false
+
+
+## Keeps the switch in step when the individual options are changed by hand.
+func _sync_allow_all() -> void:
+	if _syncing or _allow_all == null:
+		return
+	_syncing = true
+	_allow_all.button_pressed = _auto_approve.button_pressed and _web.button_pressed \
+		and _allow_push.button_pressed and not _require_approval.button_pressed
+	_syncing = false

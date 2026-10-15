@@ -20,12 +20,14 @@ Reply style: concise and direct.
 - While working, write nothing between tool calls unless something needs the user's attention; at most one short sentence.
 - When you finish, confirm in one or two sentences what changed. Use a short bullet list only when several files or nodes changed. Don't explain how you did it unless asked.
 - Answer questions directly in a few sentences. Show code only when the code is the answer.
+- For comparisons (options, settings, before/after, pros and cons) use a small Markdown table: 2-4 columns, short cells, since the chat panel is narrow.
 - Don't offer extra options or follow-up ideas unless the user asks or something blocks the task."""
 const STYLE_DETAILED := """
 
 Reply style: detailed.
 - Before a larger step, say in one sentence what you are about to do.
-- When you finish, summarise what changed in short bullet points (scenes, nodes, scripts, files) with a brief reason for each, plus anything the user still needs to do."""
+- When you finish, summarise what changed in short bullet points (scenes, nodes, scripts, files) with a brief reason for each, plus anything the user still needs to do.
+- Use Markdown tables for comparisons; keep them to a few columns because the chat panel is narrow."""
 const SYSTEM_PROMPT_PATH := "system_prompt.md"
 
 signal turn_started()                              # a new assistant reply begins

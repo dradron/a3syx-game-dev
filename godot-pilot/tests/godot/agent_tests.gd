@@ -48,6 +48,7 @@ func run(p: EditorPlugin) -> void:
 	await _test_acceptance_chat()
 	await _test_image_attachments()
 	await _test_tool_grouping()
+	_test_settings_text_and_permissions()
 
 	print("\n=== %d passed, %d failed ===" % [passes, failures.size()])
 	for f in failures:
@@ -427,6 +428,47 @@ func _test_tool_grouping() -> void:
 	check(grp.is_expanded() and b.approval_box.visible, "waiting for approval expands the group")
 	check(grp.status_label.text == "◐", "group shows waiting", grp.status_label.text)
 	b.resolve("reject")
+
+
+func _test_settings_text_and_permissions() -> void:
+	print("\n-- text size and all-permissions settings")
+	var dock: Control = plugin.dock
+	dock._new_chat()
+	dock._messages.add_user("size check")
+	var reply = dock._messages.add_assistant()
+	reply.set_text("Hello there")
+	var label: RichTextLabel = reply.label
+	var before := label.get_theme_font_size("normal_font_size")
+	var dlg: AcceptDialog = dock._settings_dialog
+	dlg.open()
+	dlg._font_size.value = 20
+	dlg._save()
+	dlg.hide()
+	var after := label.get_theme_font_size("normal_font_size")
+	check(after > before and absi(after - roundi(before * 20.0 / 14.0)) <= 1, "existing messages resize (%d -> %d)" % [before, after])
+	check(dock._prompt.get_theme_font_size("font_size") >= 19, "input box resizes", dock._prompt.get_theme_font_size("font_size"))
+	var later = dock._messages.add_assistant()
+	later.set_text("new")
+	check(later.label.get_theme_font_size("normal_font_size") == after, "new messages use the new size")
+	Settings.set_value("ui/font_size", 14)
+	dock._apply_text_size()
+
+	dlg.open()
+	dlg._allow_all.button_pressed = true
+	check(dlg._auto_approve.button_pressed and dlg._web.button_pressed and dlg._allow_push.button_pressed and not dlg._require_approval.button_pressed, "All permissions turns everything on")
+	dlg._save()
+	check(Settings.get_value("auto_approve") and Settings.get_value("git/allow_push") and not Settings.get_value("bridge/require_approval"), "saved")
+	check(dock._auto_approve.button_pressed, "the dock's Auto toggle follows")
+	dlg.open()
+	check(dlg._allow_all.button_pressed, "switch shows on when everything is allowed")
+	dlg._allow_push.button_pressed = false
+	check(not dlg._allow_all.button_pressed, "switch turns off when one permission is removed")
+	dlg._allow_all.button_pressed = true
+	dlg._allow_all.button_pressed = false
+	check(not dlg._auto_approve.button_pressed and not dlg._allow_push.button_pressed and dlg._web.button_pressed, "turning it off restores the defaults")
+	dlg._save()
+	dlg.hide()
+	Settings.set_value("auto_approve", true)
 
 
 func _wait_for_awaiting_card(dock: Control) -> Variant:
