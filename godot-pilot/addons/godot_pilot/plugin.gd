@@ -76,6 +76,8 @@ var _self_test: Object
 
 
 func _enter_tree() -> void:
+	if _is_command_line_run():
+		return
 	Settings.register_all()
 	registry = ToolRegistry.new()
 	for group_script in TOOL_GROUPS:
@@ -261,6 +263,19 @@ func restart_bridge() -> String:
 	bridge.start(int(Settings.get_value("bridge/port")), token)
 	mcp_http.start(int(Settings.get_value("bridge/http_port")), token)
 	return bridge.get_status()
+
+
+## True for a headless editor started from the command line (`--import`, `--export-debug`,
+## `--script`...), e.g. by an export script while the real editor is open. GodotPilot stays
+## off there: no servers, no chat (which shares its saved chats with the open editor), no
+## sign-in checks. Test runs (--godot-pilot-test) still load it.
+static func _is_command_line_run() -> bool:
+	if DisplayServer.get_name() != "headless":
+		return false
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--godot-pilot-test="):
+			return false
+	return true
 
 
 ## Development hook: `godot --editor --path <project> -- --godot-pilot-test=res://tests/x.gd`
