@@ -294,7 +294,6 @@ func _build_ui() -> void:
 	col.add_child(_attach_row)
 	_prompt = TextEdit.new()
 	_prompt.custom_minimum_size.y = clampf(float(Settings.get_value("ui/prompt_height")), 40.0, 600.0) * _scale
-	_prompt.tooltip_text = "Enter to send, Shift+Enter for a new line"
 	_prompt.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	# Indent the text to the left edge of the "+" glyph below it (drawn centred in a 28 px
 	# button, arms 0.22 of its size), so the input and the toolbar line up.
