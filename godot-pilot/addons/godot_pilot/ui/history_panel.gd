@@ -38,6 +38,8 @@ func setup(p_anchor: Control, entries: Array, scale: float) -> void:
 	_entries = entries
 	s = scale
 	set_meta("godot_pilot_ui", true)  # chat_dock.gd gives its buttons the pointing-hand cursor
+	if preload("fonts.gd").chat_theme() != null:
+		theme = preload("fonts.gd").chat_theme()  # Roboto, like the dock
 	top_level = true
 	z_index = 100
 	mouse_filter = Control.MOUSE_FILTER_STOP

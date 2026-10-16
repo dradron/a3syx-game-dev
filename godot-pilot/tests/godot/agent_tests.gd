@@ -171,7 +171,7 @@ func _test_markdown() -> void:
 	var bb: String = MessageView.markdown_to_bbcode("# Title\nUse **bold** and `code[0]` and *it*.\n- item [link](https://godotengine.org)\n```gdscript\nvar a = [1]\n```")
 	check(bb.contains("[b]Title[/b]"), "heading", bb)
 	check(bb.contains("[b]bold[/b]") and bb.contains("[code]code[lb]0][/code]") and bb.contains("[i]it[/i]"), "inline formatting", bb)
-	check(bb.contains("• item") and bb.contains("[url=https://godotengine.org]link[/url]"), "bullets and links", bb)
+	check(bb.contains("[ul]item ") and bb.contains("[url=https://godotengine.org]link[/url]"), "bullets and links", bb)
 	check(bb.contains("[code]var a = [lb]1][/code]"), "fenced code escaped", bb)
 
 
@@ -506,7 +506,8 @@ func _test_tool_grouping() -> void:
 	var g: MessageView.ToolGroup = groups[0]
 	check(g.cards.size() == 8, "all 8 calls are inside the group", g.cards.size())
 	check(not g.is_expanded() and not g.list.get_parent().visible, "collapsed by default")
-	check(g.header.text.begins_with("Listed") and g.header.text.contains("Read project.godot"), "summary says what was done in plain words", g.header.text)
+	check(g.header.text.begins_with("Listed") and g.header.text.contains("read a file"), "summary counts what was done in plain words", g.header.text)
+	check(MessageView.ToolText.summarize_counts([{"name": "read_file", "args": {}}, {"name": "read_file", "args": {}}, {"name": "edit_file", "args": {}}, {"name": "run_shell_command", "args": {}}, {"name": "run_shell_command", "args": {}}, {"name": "search_in_files", "args": {"query": "jump"}}]) == "Read 2 files, edited a file, ran 2 commands, searched for \"jump\"", "group header counts calls like Claude")
 	var TT = MessageView.ToolText
 	var phrases := [
 		TT.describe("read_file", {"path": "res://player.gd"}, "done"),

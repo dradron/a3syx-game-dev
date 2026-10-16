@@ -10,6 +10,7 @@ const SettingsDialog = preload("settings_dialog.gd")
 const ClaudeCodeSession = preload("../agent/claude_code_session.gd")
 const ModelPicker = preload("model_picker.gd")
 const Icons = preload("icons.gd")
+const Fonts = preload("fonts.gd")
 const HistoryPanel = preload("history_panel.gd")
 
 const CHAT_DIR := "user://godot_pilot/chats"
@@ -78,6 +79,10 @@ func _ready() -> void:
 		return  # opened as a scene in the editor, not as the dock
 	_scale = EditorInterface.get_editor_scale()
 	custom_minimum_size = Vector2(300, 300) * _scale
+	# Roboto for all chat text (code keeps its monospace font).
+	var chat_theme := Fonts.chat_theme()
+	if chat_theme != null:
+		theme = chat_theme
 	_build_ui()
 	# Pointing-hand cursor on everything clickable, including buttons created later (tool
 	# cards, Copy buttons, approvals, settings) and the popovers opened from the dock.

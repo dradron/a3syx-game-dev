@@ -24,7 +24,7 @@ func _ready() -> void:
 	if Engine.is_editor_hint() and EditorInterface.get_base_control() != null:
 		_editor_scale = EditorInterface.get_editor_scale()
 	_scale = _editor_scale * _text_factor
-	add_theme_constant_override("separation", int(10 * _scale))
+	add_theme_constant_override("separation", int(16 * _scale))
 
 
 ## Chat text size in pixels (14 = default). Rescales what is already on screen too.
@@ -36,7 +36,7 @@ func set_text_size(px: int) -> void:
 	_scale = new_scale
 	if absf(ratio - 1.0) > 0.001:
 		rescale_fonts(self, ratio)
-	add_theme_constant_override("separation", int(10 * _scale))
+	add_theme_constant_override("separation", int(16 * _scale))
 
 
 const FONT_SIZE_KEYS := ["font_size", "normal_font_size", "bold_font_size", "italics_font_size", "bold_italics_font_size", "mono_font_size"]
@@ -366,7 +366,7 @@ class AssistantBubble:
 	func setup(scale: float) -> void:
 		_scale = scale
 		panel = VBoxContainer.new()
-		panel.add_theme_constant_override("separation", int(8 * scale))
+		panel.add_theme_constant_override("separation", int(12 * scale))
 		label = Widgets.rich("", scale)
 		panel.add_child(label)
 		_parts.append({"type": "text", "node": label})
@@ -667,7 +667,7 @@ class ToolCard:
 
 	func _refresh_header() -> void:
 		var origin := "MCP · " if source == "mcp" else ""
-		var arrow := "  ▾" if body.visible else "  ▸"
+		var arrow := "  ⌄" if body.visible else "  ›"
 		header.text = "%s%s%s" % [origin, describe(), arrow]
 		header.tooltip_text = "%s (%s). Click to show the arguments and result." % [tool_name, _status]
 
@@ -706,7 +706,7 @@ class RowHeader:
 		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		label.add_theme_stylebox_override("normal", StyleBoxEmpty.new())  # no theme padding
 		label.add_theme_constant_override("line_spacing", int(1 * scale))
-		label.add_theme_font_size_override("font_size", int(12 * scale))
+		label.add_theme_font_size_override("font_size", int(13 * scale))
 		label.add_theme_color_override("font_color", MUTED)
 		add_child(label)
 		mouse_entered.connect(func() -> void: label.add_theme_color_override("font_color", TEXT_COLOR))
@@ -767,9 +767,16 @@ class StatusIcon:
 	## Follows `header` (a RowHeader): the icon is centred on the letters of its first line.
 	func align_to(header: Control) -> void:
 		_header = header
-		if not header.resized.is_connected(queue_redraw):
-			header.resized.connect(queue_redraw)
+		# Redraw whenever the icon or its text moves, resizes or appears (Godot 4.3 keeps the
+		# drawing from when a collapsed group's rows were still unlaid out otherwise).
+		for sig in [header.item_rect_changed, item_rect_changed, visibility_changed]:
+			if not sig.is_connected(queue_redraw):
+				sig.connect(queue_redraw)
 		queue_redraw()
+
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_VISIBILITY_CHANGED or what == NOTIFICATION_ENTER_TREE:
+			queue_redraw()
 
 	func _icon_center_y() -> float:
 		if _header == null or not is_instance_valid(_header) or not _header.has_method("first_line_center"):
@@ -852,7 +859,7 @@ class ToolText:
 	}
 	## Objects that the target replaces: "Read player.gd" rather than "Read file player.gd".
 	const GENERIC := ["file", "files", "script", "scene", "node", "folder", "resource", "texture", "url", ""]
-	const TARGET_KEYS := ["path", "dir", "scene_path", "file", "script", "node_path", "from", "query", "url", "name", "preset", "animation", "action", "group", "type", "target"]
+	const TARGET_KEYS := ["path", "dir", "command", "scene_path", "file", "script", "node_path", "from", "query", "url", "name", "preset", "animation", "action", "group", "type", "target"]
 
 	## The tense to use for a card status.
 	static func tense(status: String) -> int:
@@ -952,6 +959,63 @@ class ToolText:
 			return "Skipped: " + text
 		return text
 
+	## Nouns used when counting calls in a group header ("read 2 files", "ran 4 commands").
+	const NOUNS := {
+		"read_file": "file", "edit_file": "file", "write_file": "file", "list_files": "folder",
+		"create_script": "script", "validate_script": "script", "attach_script": "script",
+		"run_shell_command": "command", "run_gdscript": "editor script", "run_headless_script": "headless script",
+		"add_node": "node", "remove_node": "node", "rename_node": "node", "set_node_property": "property",
+		"get_node_properties": "node", "move_file": "file", "copy_file": "file", "delete_file": "file",
+		"fetch_url": "page", "capture_viewport": "screenshot", "get_class_docs": "class",
+	}
+
+	static func _counted(noun: String, n: int) -> String:
+		if n == 1:
+			return ("an " if noun.substr(0, 1) in ["a", "e", "i", "o", "u"] else "a ") + noun
+		var plural := noun + ("es" if noun.ends_with("s") or noun.ends_with("ch") else "s")
+		return "%d %s" % [n, plural]
+
+	## A group header like Claude's: "Read 2 files, edited 3 files, ran 4 commands".
+	static func summarize_counts(calls: Array) -> String:
+		var order: Array = []
+		var groups := {}  # key -> {text, count, query}
+		for c: Dictionary in calls:
+			var tool := str(c.name)
+			var args: Dictionary = c.get("args", {})
+			var key: String
+			var entry: Dictionary
+			if tool in ["run_current_scene", "run_project", "get_open_scene"]:
+				key = tool
+				entry = {"fixed": describe(tool, {}, "done")}
+			elif tool == "search_in_files" or tool == "find_symbol_usages":
+				key = "search"
+				entry = {"search": str(args.get("query", args.get("name", "")))}
+			else:
+				var p := parts(tool, args)
+				var noun: String = NOUNS.get(tool, "")
+				key = str(p.verb[2]) + "|" + (noun if noun != "" else str(p.object))
+				entry = {"verb": p.verb[2], "noun": noun, "object": p.object}
+			if not groups.has(key):
+				order.append(key)
+				entry["count"] = 0
+				groups[key] = entry
+			groups[key].count += 1
+		var out := PackedStringArray()
+		for key in order:
+			var g: Dictionary = groups[key]
+			var n: int = g.count
+			var text: String
+			if g.has("fixed"):
+				text = str(g.fixed) + ("" if n == 1 else " ×%d" % n)
+			elif g.has("search"):
+				text = ("Searched for \"%s\"" % str(g.search).left(30)) if n == 1 else "Ran %d searches" % n
+			elif str(g.noun) != "":
+				text = "%s %s" % [g.verb, _counted(str(g.noun), n)]
+			else:
+				text = str(g.verb) + (" " + str(g.object) if str(g.object) != "" else "") + ("" if n == 1 else " ×%d" % n)
+			out.append(text if out.is_empty() else text.substr(0, 1).to_lower() + text.substr(1))
+		return ", ".join(out)
+
 	## A run of calls in one line: "Read player.gd, hud.gd · Edited 8 files · Searched for "jump"".
 	static func summarize(calls: Array) -> String:
 		var order: Array = []
@@ -1021,14 +1085,39 @@ class ToolGroup:
 		header.setup(scale)
 		header.pressed.connect(func() -> void: set_expanded(not _expanded))
 		row.add_child(header)
-		# Individual rows, indented under the group line.
-		var indent := MarginContainer.new()
-		indent.add_theme_constant_override("margin_left", int(14 * scale))
-		add_child(indent)
+		# The steps, in a rounded box with a thin line between rows (like Claude's activity list).
+		var box := PanelContainer.new()
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0, 0, 0, 0)
+		sb.border_color = Color(1, 1, 1, 0.12)
+		sb.set_border_width_all(1)
+		sb.set_corner_radius_all(int(10 * scale))
+		sb.content_margin_left = 12 * scale
+		sb.content_margin_right = 12 * scale
+		sb.content_margin_top = 4 * scale
+		sb.content_margin_bottom = 4 * scale
+		box.add_theme_stylebox_override("panel", sb)
+		add_child(box)
 		list = VBoxContainer.new()
-		list.add_theme_constant_override("separation", int(3 * scale))
-		indent.add_child(list)
+		list.add_theme_constant_override("separation", int(12 * scale))
+		list.draw.connect(_draw_dividers)
+		list.sort_children.connect(list.queue_redraw)
+		box.add_child(list)
+		_divider_pad = 6 * scale
 		set_expanded(false)
+
+	var _divider_pad := 6.0
+
+	## Thin full-width lines between the rows of the box.
+	func _draw_dividers() -> void:
+		var kids := list.get_children()
+		var extend := 12.0 * (_divider_pad / 6.0)
+		for i in range(1, kids.size()):
+			var k := kids[i] as Control
+			if k == null or not k.visible:
+				continue
+			var y := roundf(k.position.y - list.get_theme_constant("separation") * 0.5) + 0.5
+			list.draw_line(Vector2(-extend, y), Vector2(list.size.x + extend, y), Color(1, 1, 1, 0.1), 1.0)
 
 	func _ready() -> void:
 		status_label.align_to(header)
@@ -1072,12 +1161,12 @@ class ToolGroup:
 			calls.append({"name": c.tool_name, "args": c.args})
 			if c.get_status() in ["running", "awaiting approval"]:
 				current = c.describe()
-		var summary := ToolText.summarize(calls)
+		var summary := ToolText.summarize_counts(calls)
 		if current != "":
 			summary = current + "…"
 		if failed > 0:
 			summary += "  ·  %d failed" % failed
-		header.text = "%s  %s" % [summary, "▾" if _expanded else "▸"]
+		header.text = "%s  %s" % [summary, "⌃" if _expanded else "⌄"]
 		header.tooltip_text = "%d tool calls. Click to %s." % [cards.size(), "collapse" if _expanded else "show them"]
 		if waiting:
 			status_label.set_state("awaiting approval")
@@ -1126,8 +1215,9 @@ class WorkingRow:
 class Widgets:
 	static func rich(bbcode: String, scale: float = 1.0) -> RichTextLabel:
 		var l := RichTextLabel.new()
-		for key in ["normal_font_size", "bold_font_size", "italics_font_size", "bold_italics_font_size", "mono_font_size"]:
-			l.add_theme_font_size_override(key, int(14 * scale))
+		for key in ["normal_font_size", "bold_font_size", "italics_font_size", "bold_italics_font_size"]:
+			l.add_theme_font_size_override(key, int(15 * scale))
+		l.add_theme_font_size_override("mono_font_size", int(13 * scale))
 		l.bbcode_enabled = true
 		l.fit_content = true
 		l.selection_enabled = true
@@ -1135,7 +1225,7 @@ class Widgets:
 		l.scroll_active = false
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		l.add_theme_constant_override("line_separation", int(3 * scale))
+		l.add_theme_constant_override("line_separation", int(6 * scale))
 		l.add_theme_color_override("default_color", TEXT_COLOR)
 		l.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
 		l.add_theme_stylebox_override("focus", StyleBoxEmpty.new())

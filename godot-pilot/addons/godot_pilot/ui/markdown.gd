@@ -86,6 +86,7 @@ static func _inline(line: String) -> String:
 	while heading < line.length() and line[heading] == "#":
 		heading += 1
 	var prefix := ""
+	var bullet_depth := 0
 	var text := line
 	if heading > 0 and heading <= 6 and line.length() > heading and line[heading] == " ":
 		text = line.substr(heading + 1)
@@ -94,8 +95,11 @@ static func _inline(line: String) -> String:
 		var stripped := line.strip_edges(true, false)
 		var indent := line.length() - stripped.length()
 		if stripped.begins_with("- ") or stripped.begins_with("* ") or stripped.begins_with("+ "):
-			prefix = "  ".repeat(indent / 2 + 1) + "• "
+			# A real list item, so wrapped lines hang under the text rather than the bullet.
+			var depth := indent / 2 + 1
+			prefix = "[ul]".repeat(depth)
 			text = stripped.substr(2)
+			bullet_depth = depth
 	# Pull out inline code and links first so their contents are not formatted.
 	var tokens: Array = []
 	var re_code := RegEx.create_from_string("`([^`]+)`")
@@ -118,7 +122,7 @@ static func _inline(line: String) -> String:
 	if heading > 0:
 		var size: int = [20, 17, 15, 14, 14, 13][heading - 1]
 		text = "[font_size=%d][b]%s[/b][/font_size]" % [size, text]
-	return prefix + text
+	return prefix + text + "[/ul]".repeat(bullet_depth)
 
 
 static func _replace_first(s: String, what: String, with: String) -> String:
