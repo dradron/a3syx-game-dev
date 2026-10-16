@@ -156,7 +156,9 @@ static func table_bbcode(rows: Array) -> String:
 	var s := "[table=%d]" % cols
 	for ri in rows.size():
 		var r: Array = rows[ri]
-		var bg := "#ffffff1c" if ri == 0 else ("#ffffff08" if ri % 2 == 0 else "#00000000")
+		# No cell borders: the rounded card around the table frames it; the header and every
+		# other row get a soft tint so rows stay easy to follow.
+		var bg := "#ffffff14" if ri == 0 else ("#ffffff06" if ri % 2 == 0 else "#00000000")
 		for ci in cols:
 			var cell := _inline(str(r[ci])) if ci < r.size() else ""
 			if ri == 0:
@@ -165,7 +167,7 @@ static func table_bbcode(rows: Array) -> String:
 			# Godot 4.3 leaves cell padding out of its column fitting (the table overflows), so
 			# there a space on each side stands in for it.
 			if Engine.get_version_info().hex >= 0x040400:
-				s += "[cell bg=%s border=#ffffff22 padding=8,4,8,4]%s[/cell]" % [bg, cell]
+				s += "[cell bg=%s padding=6,5,6,5]%s[/cell]" % [bg, cell]
 			else:
-				s += "[cell bg=%s border=#ffffff22] %s [/cell]" % [bg, cell]
+				s += "[cell bg=%s] %s [/cell]" % [bg, cell]
 	return s + "[/table]"

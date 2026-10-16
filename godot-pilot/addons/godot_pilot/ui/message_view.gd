@@ -490,15 +490,17 @@ class AssistantBubble:
 				if b.type == "code":
 					node = CodeBox.new()
 					(node as CodeBox).setup(_scale)
+				elif b.type == "table":
+					node = _table_box()
 				else:
-					node = Widgets.rich("", _scale)  # text and tables are both rich text
+					node = Widgets.rich("", _scale)
 				panel.add_child(node)
 				_parts.append({"type": b.type, "node": node})
 			var n: Control = _parts[i].node
 			if b.type == "text":
 				(n as RichTextLabel).text = Markdown.to_bbcode(b.text)
 			elif b.type == "table":
-				(n as RichTextLabel).text = Markdown.table_bbcode(b.rows)
+				(n.get_child(0) as RichTextLabel).text = Markdown.table_bbcode(b.rows)
 			else:
 				(n as CodeBox).set_code(b.code, b.lang)
 		for j in range(_parts.size() - 1, blocks.size() - 1, -1):
@@ -508,6 +510,23 @@ class AssistantBubble:
 			_parts.remove_at(j)
 		if not _parts.is_empty() and _parts[0].node is RichTextLabel:
 			label = _parts[0].node
+
+	## A table sits in a rounded, bordered card (the grid itself has no square borders), with a
+	## small inset so the header row's background never pokes out of the rounded corners.
+	func _table_box() -> PanelContainer:
+		var box := PanelContainer.new()
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(1, 1, 1, 0.025)
+		sb.border_color = Color(1, 1, 1, 0.12)
+		sb.set_border_width_all(1)
+		sb.set_corner_radius_all(int(8 * _scale))
+		sb.set_content_margin_all(4 * _scale)
+		box.add_theme_stylebox_override("panel", sb)
+		var l := Widgets.rich("", _scale)
+		l.add_theme_constant_override("table_h_separation", 0)
+		l.add_theme_constant_override("table_v_separation", 0)
+		box.add_child(l)
+		return box
 
 	## Records which model wrote this reply (shown in the status line, not as a tooltip).
 	func set_model(p_model: String) -> void:
