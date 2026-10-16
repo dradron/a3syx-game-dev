@@ -58,6 +58,20 @@ func clear_messages() -> void:
 	_working = null
 
 
+## Tool rows sit indented under the reply text they belong to, like child bullets.
+const TOOL_INDENT := 14.0
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_SORT_CHILDREN:
+		# Runs after VBoxContainer has laid the rows out; shift the tool rows right.
+		var indent := TOOL_INDENT * _scale
+		for c in get_children():
+			if (c is ToolCard or c is ToolGroup) and (c as Control).visible:
+				var cc := c as Control
+				fit_child_in_rect(cc, Rect2(indent, cc.position.y, maxf(0.0, size.x - indent), cc.size.y))
+
+
 func _append(node: Control) -> void:
 	add_child(node)
 	if _working != null:
@@ -419,7 +433,7 @@ class ToolCard:
 	var call_id := ""
 	var tool_name := ""
 	var source := "chat"
-	var header: Button
+	var header: RowHeader
 	var status_label: StatusIcon
 	var body: PanelContainer
 	var args_label: RichTextLabel
@@ -443,27 +457,8 @@ class ToolCard:
 		status_label = StatusIcon.new()
 		status_label.setup(scale)
 		row.add_child(status_label)
-		header = Button.new()
-		header.flat = true
-		header.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		# Wrap long descriptions instead of cutting them off (Button wrapping exists from 4.3 on).
-		if "autowrap_mode" in header:
-			header.set("autowrap_mode", TextServer.AUTOWRAP_WORD_SMART)
-		else:
-			header.clip_text = true
-		header.focus_mode = Control.FOCUS_NONE
-		header.add_theme_font_size_override("font_size", int(12 * scale))
-		header.add_theme_color_override("font_color", MUTED)
-		for state in ["font_hover_color", "font_pressed_color", "font_focus_color", "font_hover_pressed_color"]:
-			header.add_theme_color_override(state, TEXT_COLOR)
-		var tight := StyleBoxEmpty.new()
-		tight.content_margin_top = 1 * scale
-		tight.content_margin_bottom = 1 * scale
-		tight.content_margin_left = 0
-		tight.content_margin_right = 0
-		for state in ["normal", "hover", "pressed", "focus", "hover_pressed"]:
-			header.add_theme_stylebox_override(state, tight)
+		header = RowHeader.new()
+		header.setup(scale)
 		header.pressed.connect(_toggle)
 		row.add_child(header)
 
@@ -521,6 +516,9 @@ class ToolCard:
 			approval_row.add_child(b)
 		set_status("pending")
 		_refresh_header()
+
+	func _ready() -> void:
+		status_label.align_to(header)
 
 	func set_arguments(p_args: Variant) -> void:
 		var s := JSON.stringify(p_args, "  ")
@@ -603,6 +601,55 @@ class ToolCard:
 		return ToolText.describe(tool_name, args, _status)
 
 
+# ---------------------------------------------------------------- row header
+
+## Clickable, wrapping text line used as the header of tool rows. A plain Label with no
+## padding, so its first line starts exactly at the top and the status icon beside it can be
+## centred on the letters (a Button centres multi-line text unpredictably).
+class RowHeader:
+	extends PanelContainer
+	signal pressed()
+	var label: Label
+	var s := 1.0
+	var text: String:
+		get:
+			return label.text
+		set(v):
+			label.text = v
+
+	func setup(scale: float) -> void:
+		s = scale
+		size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		mouse_filter = Control.MOUSE_FILTER_STOP
+		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		var pad := StyleBoxEmpty.new()
+		pad.content_margin_top = 1 * scale
+		pad.content_margin_bottom = 1 * scale
+		add_theme_stylebox_override("panel", pad)
+		label = Label.new()
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		label.add_theme_stylebox_override("normal", StyleBoxEmpty.new())  # no theme padding
+		label.add_theme_constant_override("line_spacing", int(1 * scale))
+		label.add_theme_font_size_override("font_size", int(12 * scale))
+		label.add_theme_color_override("font_color", MUTED)
+		add_child(label)
+		mouse_entered.connect(func() -> void: label.add_theme_color_override("font_color", TEXT_COLOR))
+		mouse_exited.connect(func() -> void: label.add_theme_color_override("font_color", MUTED))
+
+	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			pressed.emit()
+			accept_event()
+
+	## Distance from the top of this header to the visual middle of its first line of text.
+	func first_line_center() -> float:
+		var font := label.get_theme_font("font")
+		var fs := label.get_theme_font_size("font_size")
+		var top := get_theme_stylebox("panel").get_margin(SIDE_TOP)
+		return top + label.position.y + font.get_ascent(fs) - 0.35 * fs
+
+
 # ---------------------------------------------------------------- status icon
 
 ## Drawn status icon for tool rows: a spinning circular loader while running, a check mark
@@ -621,6 +668,11 @@ class StatusIcon:
 	}
 	var state := "pending"
 	var s := 1.0
+	## Height of the text line the icon sits beside; the icon is centred on it.
+	var line_h := 18.0
+	## Vertical centre of the visible letters on that line (below the line box's middle,
+	## because fonts reserve more room above the baseline than below it).
+	var center_y := 9.0
 	## The state as a character, for tests and accessibility text.
 	var text: String:
 		get:
@@ -628,10 +680,26 @@ class StatusIcon:
 
 	func setup(scale: float) -> void:
 		s = scale
+		line_h = 18.0 * scale
+		center_y = 9.0 * scale
 		# As tall as the first text line, so it lines up with it when the text wraps.
 		custom_minimum_size = Vector2(12, 18) * scale
 		size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 		mouse_filter = Control.MOUSE_FILTER_STOP
+
+	var _header: Control = null
+
+	## Follows `header` (a RowHeader): the icon is centred on the letters of its first line.
+	func align_to(header: Control) -> void:
+		_header = header
+		if not header.resized.is_connected(queue_redraw):
+			header.resized.connect(queue_redraw)
+		queue_redraw()
+
+	func _icon_center_y() -> float:
+		if _header == null or not is_instance_valid(_header) or not _header.has_method("first_line_center"):
+			return center_y
+		return _header.position.y - position.y + float(_header.call("first_line_center"))
 
 	func set_state(st: String) -> void:
 		state = st
@@ -643,7 +711,7 @@ class StatusIcon:
 		queue_redraw()
 
 	func _draw() -> void:
-		var c := Vector2(size.x * 0.5, minf(size.y, 18.0 * s) * 0.5)
+		var c := Vector2(size.x * 0.5, roundf(_icon_center_y()))
 		var r := 5.0 * s
 		var w := maxf(1.5, 1.6 * s)
 		var col: Color = COLORS.get(state, Color.WHITE)
@@ -860,7 +928,7 @@ class ToolText:
 ## Opens by itself when a call inside needs approval.
 class ToolGroup:
 	extends VBoxContainer
-	var header: Button
+	var header: RowHeader
 	var status_label: StatusIcon
 	var list: VBoxContainer
 	var cards: Array = []
@@ -875,27 +943,8 @@ class ToolGroup:
 		status_label = StatusIcon.new()
 		status_label.setup(scale)
 		row.add_child(status_label)
-		header = Button.new()
-		header.flat = true
-		header.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		# Wrap long descriptions instead of cutting them off (Button wrapping exists from 4.3 on).
-		if "autowrap_mode" in header:
-			header.set("autowrap_mode", TextServer.AUTOWRAP_WORD_SMART)
-		else:
-			header.clip_text = true
-		header.focus_mode = Control.FOCUS_NONE
-		header.add_theme_font_size_override("font_size", int(12 * scale))
-		header.add_theme_color_override("font_color", MUTED)
-		for state in ["font_hover_color", "font_pressed_color", "font_focus_color", "font_hover_pressed_color"]:
-			header.add_theme_color_override(state, TEXT_COLOR)
-		var tight := StyleBoxEmpty.new()
-		tight.content_margin_top = 1 * scale
-		tight.content_margin_bottom = 1 * scale
-		tight.content_margin_left = 0
-		tight.content_margin_right = 0
-		for state in ["normal", "hover", "pressed", "focus", "hover_pressed"]:
-			header.add_theme_stylebox_override(state, tight)
+		header = RowHeader.new()
+		header.setup(scale)
 		header.pressed.connect(func() -> void: set_expanded(not _expanded))
 		row.add_child(header)
 		# Individual rows, indented under the group line.
@@ -906,6 +955,9 @@ class ToolGroup:
 		list.add_theme_constant_override("separation", int(3 * scale))
 		indent.add_child(list)
 		set_expanded(false)
+
+	func _ready() -> void:
+		status_label.align_to(header)
 
 	func add_card(card: ToolCard) -> void:
 		cards.append(card)

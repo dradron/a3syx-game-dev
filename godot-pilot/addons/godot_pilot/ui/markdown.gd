@@ -155,5 +155,11 @@ static func table_bbcode(rows: Array) -> String:
 			var cell := _inline(str(r[ci])) if ci < r.size() else ""
 			if ri == 0:
 				cell = "[b]%s[/b]" % cell
-			s += "[cell bg=%s border=#ffffff22] %s [/cell]" % [bg, cell]
+			# Padding inside each cell (left, top, right, bottom) so text never touches the borders.
+			# Godot 4.3 leaves cell padding out of its column fitting (the table overflows), so
+			# there a space on each side stands in for it.
+			if Engine.get_version_info().hex >= 0x040400:
+				s += "[cell bg=%s border=#ffffff22 padding=8,4,8,4]%s[/cell]" % [bg, cell]
+			else:
+				s += "[cell bg=%s border=#ffffff22] %s [/cell]" % [bg, cell]
 	return s + "[/table]"
