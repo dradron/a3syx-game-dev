@@ -3,7 +3,7 @@ extends RefCounted
 ## Keeps a headless editor running with the bridge on a test port so an external MCP client can
 ## drive it (see scripts/godot-test.mjs --e2e). The runner kills the editor when done.
 
-const Settings = preload("res://addons/godot_pilot/settings.gd")
+const Settings = preload("res://addons/dradron/settings.gd")
 
 
 func run(plugin: EditorPlugin) -> void:
@@ -22,4 +22,4 @@ func run(plugin: EditorPlugin) -> void:
 	Settings.set_value("bridge/token", token)
 	Settings.set_value("bridge/write_token_file", false)
 	var status: String = plugin.restart_bridge()
-	print("GODOT_PILOT_BRIDGE_READY ", status)
+	print("DRADRON_BRIDGE_READY ", status)

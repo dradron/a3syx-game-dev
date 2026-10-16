@@ -4,9 +4,9 @@ extends RefCounted
 ## compaction) and a size report of the tool list. Run with:
 ##   node scripts/godot-test.mjs context_tests.gd
 
-const Settings = preload("res://addons/godot_pilot/settings.gd")
-const ContextBuilder = preload("res://addons/godot_pilot/agent/context_builder.gd")
-const AgentLoop = preload("res://addons/godot_pilot/agent/agent_loop.gd")
+const Settings = preload("res://addons/dradron/settings.gd")
+const ContextBuilder = preload("res://addons/dradron/agent/context_builder.gd")
+const AgentLoop = preload("res://addons/dradron/agent/agent_loop.gd")
 
 var plugin: EditorPlugin
 var passes := 0
@@ -20,7 +20,7 @@ func run(p: EditorPlugin) -> void:
 	var efs := EditorInterface.get_resource_filesystem()
 	while efs.is_scanning():
 		await plugin.get_tree().process_frame
-	print("\n=== GodotPilot context tests (Godot %s) ===" % Engine.get_version_info().string)
+	print("\n=== Dradron context tests (Godot %s) ===" % Engine.get_version_info().string)
 	await _test_editor_state()
 	_test_compaction()
 	_test_tool_list_size()
@@ -56,7 +56,7 @@ func _test_editor_state() -> void:
 	check(s.contains("Edited scene: res://ctx/level.tscn, 3 nodes"), "scene path and node count", s)
 	check(s.contains(". (Node2D)") and s.contains("Player (CharacterBody2D)") and s.contains("Sprite2D (Sprite2D)"), "tree lines", s)
 	check(s.contains("Selected: Player"), "selection", s)
-	check(s.contains("Game: not running") and s.contains("GodotPilot Demo"), "project and game status", s)
+	check(s.contains("Game: not running") and s.contains("Dradron Demo"), "project and game status", s)
 	check(not s.contains("find_tools"), "hidden groups are not repeated in the snapshot", s)
 	var ft: Array = plugin.registry.list().filter(func(d: Dictionary) -> bool: return d.name == "find_tools")
 	check(ft.size() == 1 and str(ft[0].description).contains("Groups not listed now (pass as group):") and str(ft[0].description).contains("gridmap"), "find_tools names the hidden groups", ft)
@@ -81,7 +81,7 @@ func _test_editor_state() -> void:
 	check(sent[0].content.size() == 1 and sent[2].content[0].text == "<editor_state>x</editor_state>", "the latest snapshot is carried past the cut-off", sent)
 	sent = ContextBuilder.messages_for_send(hist, 0)
 	check(sent[2].content.size() == 1, "no copy when the snapshot is still in the full part", sent)
-	var JC = preload("res://addons/godot_pilot/tools/json_convert.gd")
+	var JC = preload("res://addons/dradron/tools/json_convert.gd")
 	check(JSON.stringify(JC.to_json(Vector2(0.785398185253143, 3))) in ["[0.7854,3.0]", "[0.7854,3]"], "float noise is rounded in results", JSON.stringify(JC.to_json(Vector2(0.785398185253143, 3))))
 	check(JC.to_json(0.0000123) == 0.0000123 and JC.to_json(7) == 7, "tiny floats and ints are kept")
 	# Terminal colour codes in tool output must not produce JSON that strict parsers reject.

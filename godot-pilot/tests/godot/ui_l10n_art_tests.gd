@@ -17,7 +17,7 @@ func run(p: EditorPlugin) -> void:
 	var efs := EditorInterface.get_resource_filesystem()
 	while efs.is_scanning():
 		await plugin.get_tree().process_frame
-	print("\n=== GodotPilot UI / localization / art tool tests (Godot %s) ===" % Engine.get_version_info().string)
+	print("\n=== Dradron UI / localization / art tool tests (Godot %s) ===" % Engine.get_version_info().string)
 	await _test_registry()
 	await _test_themes()
 	await _test_localization()
@@ -257,7 +257,7 @@ func _test_localization() -> void:
 	var pot_text := FileAccess.get_file_as_string(pot)
 	for needle in ["msgid \"HELLO\"", "msgctxt \"menu\"\nmsgid \"Bye\"", "msgid \"%d apple\"\nmsgid_plural \"%d apples\"", "msgid \"Title text\"", "msgid \"Quote \\\"x\\\"\""]:
 		check(pot_text.contains(needle), "POT contains " + needle.replace("\n", " | "), pot_text)
-	check(not pot_text.contains("GodotPilot\"") and not pot_text.contains("addons/"), "addons are not scanned")
+	check(not pot_text.contains("Dradron\"") and not pot_text.contains("addons/"), "addons are not scanned")
 	var pot_files := PackedStringArray(ProjectSettings.get_setting("internationalization/locale/translations_pot_files", PackedStringArray()))
 	check((DIR + "loc.gd") in pot_files and (DIR + "ui.tscn") in pot_files, "sources registered for POT generation", pot_files)
 	await t("editor_undo", {"history": "global"})

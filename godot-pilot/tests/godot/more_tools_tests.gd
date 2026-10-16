@@ -4,7 +4,7 @@ extends RefCounted
 ## editor, runtime, tile maps, animation, build). Run with:
 ##   node scripts/godot-test.mjs more_tools_tests.gd
 
-const Settings = preload("res://addons/godot_pilot/settings.gd")
+const Settings = preload("res://addons/dradron/settings.gd")
 ## Split so move_file's reference update does not rewrite this running script.
 const GLOW := "res://t2/" + "glow.gdshader"
 const GLOW2 := "res://t2/sub/" + "glow2.gdshader"
@@ -21,7 +21,7 @@ func run(p: EditorPlugin) -> void:
 	var efs := EditorInterface.get_resource_filesystem()
 	while efs.is_scanning():
 		await plugin.get_tree().process_frame
-	print("\n=== GodotPilot extra tool tests (Godot %s) ===" % Engine.get_version_info().string)
+	print("\n=== Dradron extra tool tests (Godot %s) ===" % Engine.get_version_info().string)
 	await _test_registry()
 	await _test_nodes()
 	await _test_scenes()
@@ -130,7 +130,7 @@ func _test_profiles() -> void:
 	var by_group: Dictionary = await t("find_tools", {"group": "animation"})
 	check(by_group.ok and by_group.result.tools.size() == reg.tools_of(reg.group_of("create_animation")).size(), "find_tools by group")
 	var called: Dictionary = await t("call_tool", {"name": "get_project_info", "arguments": {}})
-	check(called.ok and called.result.name == "GodotPilot Demo", "call_tool runs a tool", called.get("error"))
+	check(called.ok and called.result.name == "Dradron Demo", "call_tool runs a tool", called.get("error"))
 	var bad: Dictionary = await t("call_tool", {"name": "no_such_tool"})
 	check(not bad.ok and "Unknown tool" in bad.error, "call_tool with an unknown tool")
 	var loop: Dictionary = await t("call_tool", {"name": "call_tool", "arguments": {"name": "get_project_info"}})
@@ -315,8 +315,8 @@ func _test_files() -> void:
 	check(not FileAccess.file_exists("res://t2/sub/enemy_copy.tscn"), "deleted")
 	await t("editor_undo", {"history": "global"})
 	check(FileAccess.file_exists("res://t2/sub/enemy_copy.tscn"), "undo restores the deleted file")
-	var protected: Dictionary = await t("delete_file", {"path": "res://addons/godot_pilot/plugin.gd"})
-	check(not protected.ok, "cannot delete GodotPilot's own files")
+	var protected: Dictionary = await t("delete_file", {"path": "res://addons/dradron/plugin.gd"})
+	check(not protected.ok, "cannot delete Dradron's own files")
 	var escape: Dictionary = await t("move_file", {"from": "res://icon.svg", "to": "res://../icon.svg"})
 	check(not escape.ok, "move outside the project refused")
 
@@ -326,7 +326,7 @@ func _test_files() -> void:
 func _test_settings() -> void:
 	print("\n-- project settings")
 	var name: Dictionary = await t("get_project_setting", {"name": "application/config/name"})
-	check(name.ok and name.result.value == "GodotPilot Demo", "get_project_setting", name.get("result"))
+	check(name.ok and name.result.value == "Dradron Demo", "get_project_setting", name.get("result"))
 	var many: Dictionary = await t("get_project_setting", {"name": "display/window/size/"})
 	check(many.ok and many.result.settings.has("display/window/size/viewport_width"), "settings by prefix")
 	var old_w: int = ProjectSettings.get_setting("display/window/size/viewport_width")
@@ -351,13 +351,13 @@ func _test_settings() -> void:
 	check(str(ProjectSettings.get_setting("autoload/GameState", "")).ends_with("res://t2/state.gd"), "autoload registered")
 	ok(await t("remove_autoload", {"name": "GameState"}), "remove_autoload")
 	check(not ProjectSettings.has_setting("autoload/GameState"), "autoload removed")
-	var own: Dictionary = await t("remove_autoload", {"name": "GodotPilotRuntime"})
-	check(not own.ok, "GodotPilot's runtime autoload is protected")
+	var own: Dictionary = await t("remove_autoload", {"name": "DradronRuntime"})
+	check(not own.ok, "Dradron's runtime autoload is protected")
 
 	var plugins: Dictionary = await t("list_plugins")
-	check(plugins.ok and plugins.result.plugins.any(func(p: Dictionary) -> bool: return p.name == "godot_pilot" and p.enabled), "list_plugins", plugins.get("result"))
-	var self_off: Dictionary = await t("set_plugin_enabled", {"name": "godot_pilot", "enabled": false})
-	check(not self_off.ok, "GodotPilot cannot disable itself")
+	check(plugins.ok and plugins.result.plugins.any(func(p: Dictionary) -> bool: return p.name == "dradron" and p.enabled), "list_plugins", plugins.get("result"))
+	var self_off: Dictionary = await t("set_plugin_enabled", {"name": "dradron", "enabled": false})
+	check(not self_off.ok, "Dradron cannot disable itself")
 
 	var ln: Dictionary = await t("list_layer_names", {"kind": "2d_physics"})
 	check(ln.ok and ln.result.layers["2d_physics"].get("2") == "enemies", "list_layer_names", ln.get("result"))
@@ -388,9 +388,9 @@ func _test_editor() -> void:
 	ok(await t("set_main_screen", {"screen": "2D"}), "set_main_screen")
 	var es: Dictionary = await t("get_editor_setting", {"name": "text_editor/"})
 	check(es.ok and es.result.settings.size() > 5, "get_editor_setting prefix")
-	var priv: Dictionary = await t("get_editor_setting", {"name": "godot_pilot/anthropic/api_key"})
-	check(not priv.ok, "GodotPilot's own settings are not readable")
-	var priv_list: Dictionary = await t("get_editor_setting", {"name": "godot_pilot/"})
+	var priv: Dictionary = await t("get_editor_setting", {"name": "dradron/anthropic/api_key"})
+	check(not priv.ok, "Dradron's own settings are not readable")
+	var priv_list: Dictionary = await t("get_editor_setting", {"name": "dradron/"})
 	check(priv_list.ok and priv_list.result.settings.is_empty(), "prefix listing hides private settings")
 	var key := "text_editor/behavior/indent/size"
 	var before: Variant = EditorInterface.get_editor_settings().get_setting(key)
@@ -398,8 +398,8 @@ func _test_editor() -> void:
 	check(int(EditorInterface.get_editor_settings().get_setting(key)) == 2, "editor setting applied")
 	await t("editor_undo", {"history": "global"})
 	check(EditorInterface.get_editor_settings().get_setting(key) == before, "undo restores the editor setting")
-	var set_priv: Dictionary = await t("set_editor_setting", {"name": "godot_pilot/provider", "value": "x"})
-	check(not set_priv.ok, "GodotPilot settings cannot be changed by tools")
+	var set_priv: Dictionary = await t("set_editor_setting", {"name": "dradron/provider", "value": "x"})
+	check(not set_priv.ok, "Dradron settings cannot be changed by tools")
 
 	var src := "class_name Hero\nextends CharacterBody2D\n\nsignal died(reason: String)\n\nenum State { IDLE, RUN }\nconst SPEED := 200.0\n\n@export var health: int = 3\n@export_range(0, 10) var armor := 1\nvar _state := State.IDLE\n\n\nfunc _ready() -> void:\n\tpass\n\n\nstatic func make(a: int, b := 2) -> Hero:\n\treturn null\n"
 	await t("write_file", {"path": "res://t2/hero.gd", "content": src})
@@ -532,8 +532,8 @@ func _test_runtime() -> void:
 	ok(run, "run_current_scene")
 	var tree: Dictionary = await t("game_get_scene_tree")
 	check(tree.ok and tree.result.tree.name == "Game" and tree.result.tree.children[0].name == "Child", "game_get_scene_tree", tree.get("result"))
-	var autoload: Dictionary = await t("game_get_scene_tree", {"path": "/root/GodotPilotRuntime"})
-	check(autoload.ok and autoload.result.tree.name == "GodotPilotRuntime", "absolute paths reach autoloads", autoload.get("error"))
+	var autoload: Dictionary = await t("game_get_scene_tree", {"path": "/root/DradronRuntime"})
+	check(autoload.ok and autoload.result.tree.name == "DradronRuntime", "absolute paths reach autoloads", autoload.get("error"))
 	var gp: Dictionary = await t("game_get_property", {"path": "Child", "properties": ["position", "position:x"]})
 	check(gp.ok and gp.result.values.position == [3.0, 4.0] and gp.result.values["position:x"] == 3.0, "game_get_property", gp.get("result"))
 	var sp: Dictionary = await t("game_set_property", {"path": "Child", "property": "position", "value": [5, 6]})

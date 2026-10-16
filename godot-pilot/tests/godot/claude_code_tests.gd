@@ -4,8 +4,8 @@ extends RefCounted
 ## account (uses a little of the plan; Haiku keeps it small). Run with:
 ##   node scripts/godot-test.mjs claude_code_tests.gd
 
-const Settings = preload("res://addons/godot_pilot/settings.gd")
-const ClaudeCodeSession = preload("res://addons/godot_pilot/agent/claude_code_session.gd")
+const Settings = preload("res://addons/dradron/settings.gd")
+const ClaudeCodeSession = preload("res://addons/dradron/agent/claude_code_session.gd")
 
 var plugin: EditorPlugin
 var passes := 0
@@ -19,7 +19,7 @@ func run(p: EditorPlugin) -> void:
 		await tree.process_frame
 	while EditorInterface.get_resource_filesystem().is_scanning():
 		await tree.process_frame
-	print("\n=== GodotPilot Claude subscription tests (Godot %s) ===" % Engine.get_version_info().string)
+	print("\n=== Dradron Claude subscription tests (Godot %s) ===" % Engine.get_version_info().string)
 
 	# Use private ports so the tests never collide with a Godot editor you have open.
 	Settings.set_value("bridge/port", 31000 + randi() % 8000)
@@ -61,7 +61,7 @@ func run(p: EditorPlugin) -> void:
 	var dock: Control = plugin.dock
 	dock._new_chat()
 	var t0 := Time.get_ticks_msec()
-	dock._send("Using the GodotPilot tools: create a new scene at res://cc/hello.tscn with a Node2D root, add a Sprite2D child named Hello with texture res://icon.svg, then save the scene. Reply with one short sentence when done.")
+	dock._send("Using the Dradron tools: create a new scene at res://cc/hello.tscn with a Node2D root, add a Sprite2D child named Hello with texture res://icon.svg, then save the scene. Reply with one short sentence when done.")
 	await tree.process_frame
 	await _wait_idle(dock, 240000)
 	print("  (took %.1f s)" % ((Time.get_ticks_msec() - t0) / 1000.0))
@@ -109,7 +109,7 @@ func run(p: EditorPlugin) -> void:
 	print("\n-- a simple file request (the user's real prompt)")
 	FileAccess.open("res://.gitignore", FileAccess.WRITE).store_string("# Godot 4+ specific ignores\n.godot/\n/android/\n")
 	dock._new_chat()
-	dock._send("can we add on gitignore the addons godot_pilot")
+	dock._send("can we add on gitignore the addons dradron")
 	await tree.process_frame
 	await _wait_idle(dock, 180000)
 	var gi := FileAccess.get_file_as_string("res://.gitignore")
@@ -117,7 +117,7 @@ func run(p: EditorPlugin) -> void:
 	for c in dock._cards.values():
 		trace.append("%s %s: %s" % [c.tool_name, c.get_status(), c.result_label.get_parsed_text().left(160).replace("\n", " ")])
 	var reply: String = str(dock.agent.history[-1].content[0].get("text", "")) if not dock.agent.history.is_empty() else ""
-	check(gi.contains("addons/godot_pilot"), "the agent added the addon to .gitignore", {"file": gi, "tools": trace, "reply": reply.left(400)})
+	check(gi.contains("addons/dradron"), "the agent added the addon to .gitignore", {"file": gi, "tools": trace, "reply": reply.left(400)})
 	check(gi.contains(".godot/") and gi.contains("/android/"), "existing .gitignore rules kept", gi)
 
 	print("\n-- replies are short and direct by default")
@@ -146,7 +146,7 @@ func run(p: EditorPlugin) -> void:
 	var root_dir := ProjectSettings.globalize_path("res://")
 	var git_out: Array = []
 	OS.execute("git", ["-C", root_dir, "init", "-q", "-b", "main"], git_out, true)
-	OS.execute("git", ["-C", root_dir, "config", "user.name", "GodotPilot Test"], git_out, true)
+	OS.execute("git", ["-C", root_dir, "config", "user.name", "Dradron Test"], git_out, true)
 	OS.execute("git", ["-C", root_dir, "config", "user.email", "test@example.com"], git_out, true)
 	FileAccess.open("res://.gitignore", FileAccess.WRITE).store_string(".godot/\n")
 	dock._new_chat()

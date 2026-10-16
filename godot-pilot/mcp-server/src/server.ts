@@ -1,18 +1,18 @@
-// MCP server wiring: turns the GodotPilot bridge tools into MCP tools.
+// MCP server wiring: turns the Dradron bridge tools into MCP tools.
 
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult, type Tool } from "@modelcontextprotocol/sdk/types.js";
 import { BridgeError, GodotBridge, NOT_RUNNING_MESSAGE, type BridgeTool, type ToolResult } from "./bridge.js";
 
 export const VERSION = "0.1.0";
-export const STATUS_TOOL = "godot_pilot_status";
+export const STATUS_TOOL = "dradron_status";
 
 export function createServer(bridge: GodotBridge, log: (msg: string) => void = () => {}) {
   let tools: BridgeTool[] = [];
   let toolsKey = "";
 
   const server = new Server(
-    { name: "godot-pilot", version: VERSION },
+    { name: "dradron", version: VERSION },
     {
       capabilities: { tools: { listChanged: true } },
       instructions:

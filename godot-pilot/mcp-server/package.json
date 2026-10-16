@@ -1,11 +1,11 @@
 {
-  "name": "godot-pilot-mcp",
+  "name": "dradron-mcp",
   "version": "0.1.0",
-  "description": "MCP server that lets Claude Code, Cursor, Claude Desktop and other MCP clients control the Godot editor through the GodotPilot plugin.",
+  "description": "MCP server that lets Claude Code, Cursor, Claude Desktop and other MCP clients control the Godot editor through the Dradron plugin.",
   "license": "MIT",
   "type": "module",
   "bin": {
-    "godot-pilot-mcp": "dist/index.js"
+    "dradron-mcp": "dist/index.js"
   },
   "main": "dist/index.js",
   "files": [

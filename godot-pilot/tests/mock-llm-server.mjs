@@ -1,4 +1,4 @@
-// Mock LLM server for GodotPilot's agent tests. Speaks three wire formats:
+// Mock LLM server for Dradron's agent tests. Speaks three wire formats:
 //   POST /v1/messages          Anthropic Messages API (SSE)
 //   POST /v1/chat/completions  OpenAI-compatible (SSE)
 //   POST /api/chat             Ollama (NDJSON)

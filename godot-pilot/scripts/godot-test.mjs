@@ -1,14 +1,14 @@
 #!/usr/bin/env node
-// Runs GodotPilot inside a real (headless) Godot editor.
+// Runs Dradron inside a real (headless) Godot editor.
 //
 //   node scripts/godot-test.mjs [--godot <path>] [--keep] [--no-import] [--mock] [--windowed]
 //                              [--e2e driver.mjs] [test.gd ...] [-- extra user args]
 //
 // 1. Copies the Godot binary into .godot-test-bin/ with a `._sc_` marker so the editor runs in
 //    self-contained mode and never touches your real editor settings.
-// 2. Builds a throwaway project: examples/demo_project + addons/godot_pilot + tests/godot.
+// 2. Builds a throwaway project: examples/demo_project + addons/dradron + tests/godot.
 // 3. Imports it and fails if any script reports a parse/compile error.
-// 4. Runs each given test script inside the editor (via the plugin's --godot-pilot-test hook).
+// 4. Runs each given test script inside the editor (via the plugin's --dradron-test hook).
 //
 // The Godot binary comes from --godot, $GODOT_BIN, or `godot` on PATH.
 
@@ -53,11 +53,11 @@ function selfContainedGodot(src) {
 }
 
 const exe = selfContainedGodot(godot);
-const project = fs.mkdtempSync(path.join(os.tmpdir(), "godot-pilot-test-"));
+const project = fs.mkdtempSync(path.join(os.tmpdir(), "dradron-test-"));
 fs.cpSync(path.join(root, "examples", "demo_project"), project, { recursive: true });
 fs.rmSync(path.join(project, "addons"), { recursive: true, force: true });
 fs.rmSync(path.join(project, ".godot"), { recursive: true, force: true });
-fs.cpSync(path.join(root, "addons", "godot_pilot"), path.join(project, "addons", "godot_pilot"), { recursive: true });
+fs.cpSync(path.join(root, "addons", "dradron"), path.join(project, "addons", "dradron"), { recursive: true });
 if (fs.existsSync(path.join(root, "tests", "godot"))) {
   fs.cpSync(path.join(root, "tests", "godot"), path.join(project, "tests"), { recursive: true });
 }
@@ -111,7 +111,7 @@ if (useMock) {
 for (const t of tests) {
   console.log(`\n== ${t}`);
   const res = t.startsWith("res://") ? t : `res://tests/${path.basename(t)}`;
-  const r = await run([...(windowed ? [] : ["--headless"]), "--editor", "--path", project, "--", `--godot-pilot-test=${res}`, ...extra], 300000);
+  const r = await run([...(windowed ? [] : ["--headless"]), "--editor", "--path", project, "--", `--dradron-test=${res}`, ...extra], 300000);
   // A runtime error inside a test coroutine aborts that test function silently; treat it as a failure.
   const testCrash = /SCRIPT ERROR[^\n]*\n\s*at: [^\n]*res:\/\/tests\//.test(r.out);
   if (testCrash) console.log("[godot-test] a test function crashed (see SCRIPT ERROR above)");
@@ -125,13 +125,13 @@ for (const script of e2eScripts) {
   console.log(`\n== e2e ${script}`);
   const port = 20000 + Math.floor(Math.random() * 20000);
   const token = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
-  const child = spawn(exe, ["--headless", "--editor", "--path", project, "--", "--godot-pilot-test=res://tests/bridge_host.gd", `--bridge-port=${port}`, `--bridge-token=${token}`], { cwd: project });
+  const child = spawn(exe, ["--headless", "--editor", "--path", project, "--", "--dradron-test=res://tests/bridge_host.gd", `--bridge-port=${port}`, `--bridge-token=${token}`], { cwd: project });
   let log = "";
   const ready = new Promise((resolve) => {
     const onData = (d) => {
       log += d.toString();
       if (process.env.E2E_VERBOSE) process.stdout.write(d);
-      if (log.includes("GODOT_PILOT_BRIDGE_READY")) resolve(true);
+      if (log.includes("DRADRON_BRIDGE_READY")) resolve(true);
     };
     child.stdout.on("data", onData);
     child.stderr.on("data", onData);
@@ -148,7 +148,7 @@ for (const script of e2eScripts) {
   const r = await new Promise((resolve) => {
     const driver = spawn(process.execPath, [path.resolve(script)], {
       stdio: "inherit",
-      env: { ...process.env, GODOT_PILOT_PORT: String(port), GODOT_PILOT_TOKEN: token, GODOT_PILOT_PROJECT: project },
+      env: { ...process.env, DRADRON_PORT: String(port), DRADRON_TOKEN: token, DRADRON_PROJECT: project },
     });
     const timer = setTimeout(() => driver.kill(), 600000);
     driver.on("close", (status) => {

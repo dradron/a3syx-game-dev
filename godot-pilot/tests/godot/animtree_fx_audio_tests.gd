@@ -17,7 +17,7 @@ func run(p: EditorPlugin) -> void:
 	var efs := EditorInterface.get_resource_filesystem()
 	while efs.is_scanning():
 		await plugin.get_tree().process_frame
-	print("\n=== GodotPilot AnimationTree / Particles / Audio tests (Godot %s) ===" % Engine.get_version_info().string)
+	print("\n=== Dradron AnimationTree / Particles / Audio tests (Godot %s) ===" % Engine.get_version_info().string)
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(DIR))
 	await _test_registry()
 	await _test_animation_tree()

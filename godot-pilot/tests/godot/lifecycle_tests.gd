@@ -6,8 +6,8 @@ extends RefCounted
 ## - no API key or bridge token is ever written under res://
 ## Run with: node scripts/godot-test.mjs lifecycle_tests.gd
 
-const Settings = preload("res://addons/godot_pilot/settings.gd")
-const PLUGIN := "godot_pilot"
+const Settings = preload("res://addons/dradron/settings.gd")
+const PLUGIN := "dradron"
 var FAKE_KEY := "sk-ant-test-%d-%d" % [randi(), Time.get_ticks_usec()]
 
 var passes := 0
@@ -17,13 +17,13 @@ var tree: SceneTree
 
 func run(plugin: EditorPlugin) -> void:
 	# The plugin (which owns this object) is freed during the test; keep ourselves alive.
-	Engine.set_meta("godot_pilot_lifecycle_test", self)
+	Engine.set_meta("dradron_lifecycle_test", self)
 	tree = plugin.get_tree()
 	for i in 10:
 		await tree.process_frame
 	while EditorInterface.get_resource_filesystem().is_scanning():
 		await tree.process_frame
-	print("\n=== GodotPilot lifecycle tests (Godot %s) ===" % Engine.get_version_info().string)
+	print("\n=== Dradron lifecycle tests (Godot %s) ===" % Engine.get_version_info().string)
 
 	# Use private ports so the tests never collide with a Godot editor you have open.
 	Settings.set_value("bridge/port", 31000 + randi() % 8000)
@@ -47,7 +47,7 @@ func run(plugin: EditorPlugin) -> void:
 	]
 	plugin.dock._chat_title = "restore test"
 	plugin.dock._save_chat()
-	var chat_file: String = "user://godot_pilot/chats/%s.json" % plugin.dock._chat_id
+	var chat_file: String = "user://dradron/chats/%s.json" % plugin.dock._chat_id
 	var saved: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(chat_file))
 	saved["in_progress"] = true  # as if Godot closed while the agent was running
 	FileAccess.open(chat_file, FileAccess.WRITE).store_string(JSON.stringify(saved))
@@ -60,16 +60,16 @@ func run(plugin: EditorPlugin) -> void:
 	check(_listening_on_loopback_only(port), "bridge is not reachable on other interfaces")
 
 	print("\n-- disable")
-	print("GODOT_PILOT_DISABLE_BEGIN")
+	print("DRADRON_DISABLE_BEGIN")
 	EditorInterface.set_plugin_enabled(PLUGIN, false)
 	for i in 10:
 		await tree.process_frame
-	print("GODOT_PILOT_DISABLE_END")
+	print("DRADRON_DISABLE_END")
 	check(not EditorInterface.is_plugin_enabled(PLUGIN), "plugin disabled")
 	check(not await _port_open(port), "bridge port closed")
 	check(not await _port_open(http_port), "MCP HTTP port closed")
 	check(not _dock_present(), "dock removed")
-	check(not ProjectSettings.has_setting("autoload/GodotPilotRuntime"), "runtime autoload removed")
+	check(not ProjectSettings.has_setting("autoload/DradronRuntime"), "runtime autoload removed")
 	check(not FileAccess.file_exists(Settings.discovery_file(port)), "discovery file removed")
 
 	print("\n-- re-enable")
@@ -80,11 +80,11 @@ func run(plugin: EditorPlugin) -> void:
 	check(await _port_open(port), "bridge listening again")
 	check(await _port_open(http_port), "MCP HTTP listening again")
 	check(_dock_present(), "dock back")
-	check(ProjectSettings.has_setting("autoload/GodotPilotRuntime"), "runtime autoload added on enable")
+	check(ProjectSettings.has_setting("autoload/DradronRuntime"), "runtime autoload added on enable")
 
 	print("\n-- the previous chat comes back")
 	var new_dock: Control = null
-	for n in EditorInterface.get_base_control().find_children("GodotPilot*", "VBoxContainer", true, false):
+	for n in EditorInterface.get_base_control().find_children("Dradron*", "VBoxContainer", true, false):
 		if n.get_script() != null and str(n.get_script().resource_path).ends_with("chat_dock.gd"):
 			new_dock = n
 	if new_dock != null:
@@ -94,7 +94,7 @@ func run(plugin: EditorPlugin) -> void:
 		var texts: Array = []
 		for c in new_dock._messages.find_children("*", "RichTextLabel", true, false):
 			texts.append((c as RichTextLabel).get_parsed_text())
-		check(texts.any(func(t: String) -> bool: return t.contains("Godot closed while GodotPilot was working")), "user is told the task was interrupted", texts)
+		check(texts.any(func(t: String) -> bool: return t.contains("Godot closed while Dradron was working")), "user is told the task was interrupted", texts)
 		var cont: Array = new_dock._messages.find_children("*", "Button", true, false).filter(func(b: Button) -> bool: return b.text == "Continue")
 		check(cont.size() == 1, "with a Continue button")
 		check(new_dock._prompt.placeholder_text == "Reply or ask a follow-up…", "ready to continue the conversation")
@@ -103,7 +103,7 @@ func run(plugin: EditorPlugin) -> void:
 	ProjectSettings.save()
 	var leaks := _scan("res://", [FAKE_KEY, token])
 	check(leaks.is_empty(), "no API key or bridge token under res:// (incl. .godot)", leaks)
-	var chats := _scan("user://godot_pilot", [FAKE_KEY, token])
+	var chats := _scan("user://dradron", [FAKE_KEY, token])
 	check(chats.is_empty(), "no secrets in saved chats", chats)
 
 	# Leave the project as we found it (plugin enabled, autoload registered) for later suites.
@@ -113,7 +113,7 @@ func run(plugin: EditorPlugin) -> void:
 	print("\n=== %d passed, %d failed ===" % [passes, failures.size()])
 	for f in failures:
 		print("FAILED: ", f)
-	Engine.remove_meta("godot_pilot_lifecycle_test")
+	Engine.remove_meta("dradron_lifecycle_test")
 	tree.quit(1 if not failures.is_empty() else 0)
 
 
@@ -127,7 +127,7 @@ func check(cond: bool, what: String, detail: Variant = null) -> void:
 
 
 func _dock_present() -> bool:
-	for n in EditorInterface.get_base_control().find_children("GodotPilot*", "VBoxContainer", true, false):
+	for n in EditorInterface.get_base_control().find_children("Dradron*", "VBoxContainer", true, false):
 		if n.get_script() != null and str(n.get_script().resource_path).ends_with("chat_dock.gd"):
 			return true
 	return false

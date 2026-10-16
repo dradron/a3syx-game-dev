@@ -4,8 +4,8 @@ extends RefCounted
 ## Run with:
 ##   node scripts/godot-test.mjs import_health_tests.gd
 
-const Settings = preload("res://addons/godot_pilot/settings.gd")
-const CSharpTools = preload("res://addons/godot_pilot/tools/csharp_tools.gd")
+const Settings = preload("res://addons/dradron/settings.gd")
+const CSharpTools = preload("res://addons/dradron/tools/csharp_tools.gd")
 const DIR := "res://hc"
 const PIX := DIR + "/pix.png"
 const BEEP := DIR + "/beep.wav"
@@ -23,7 +23,7 @@ func run(p: EditorPlugin) -> void:
 	var efs := EditorInterface.get_resource_filesystem()
 	while efs.is_scanning():
 		await plugin.get_tree().process_frame
-	print("\n=== GodotPilot import/health/export/C# tests (Godot %s) ===" % Engine.get_version_info().string)
+	print("\n=== Dradron import/health/export/C# tests (Godot %s) ===" % Engine.get_version_info().string)
 	await _setup_assets()
 	await _test_relevance()
 	await _test_import()

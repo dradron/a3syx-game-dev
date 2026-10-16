@@ -14,17 +14,17 @@ compatibility/default_parent_skeleton_in_mesh_instance_3d=true
 
 [application]
 
-config/name="GodotPilot Demo"
+config/name="Dradron Demo"
 config/features=PackedStringArray("4.7")
 config/icon="res://icon.svg"
 
 [autoload]
 
-GodotPilotRuntime="*res://addons/godot_pilot/runtime/pilot_runtime.gd"
+DradronRuntime="*res://addons/dradron/runtime/dradron_runtime.gd"
 
 [editor_plugins]
 
-enabled=PackedStringArray("res://addons/godot_pilot/plugin.cfg")
+enabled=PackedStringArray("res://addons/dradron/plugin.cfg")
 
 [rendering]
 

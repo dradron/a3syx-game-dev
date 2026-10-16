@@ -1,4 +1,4 @@
-# GodotPilot
+# Dradron
 
 An open-source AI assistant for the **Godot 4** editor. You can use it in two ways:
 
@@ -7,7 +7,7 @@ An open-source AI assistant for the **Godot 4** editor. You can use it in two wa
 
 Every change goes through Godot's undo history, so **Ctrl+Z reverts it**.
 
-![GodotPilot in the Godot editor](docs/screenshots/editor.png)
+![Dradron in the Godot editor](docs/screenshots/editor.png)
 
 | Approving a change | Settings |
 |---|---|
@@ -20,7 +20,7 @@ Every change goes through Godot's undo history, so **Ctrl+Z reverts it**.
 - [Choose a model provider](#choose-a-model-provider)
 - [Use your Claude subscription](#use-your-claude-subscription)
 - [Using the chat dock](#using-the-chat-dock)
-- [Using GodotPilot from Claude Code, Cursor or Claude Desktop (MCP)](#using-godotpilot-from-claude-code-cursor-or-claude-desktop-mcp)
+- [Using Dradron from Claude Code, Cursor or Claude Desktop (MCP)](#using-dradron-from-claude-code-cursor-or-claude-desktop-mcp)
 - [Tools](#tools)
 - [Token use](#token-use)
 - [Security and privacy](#security-and-privacy)
@@ -50,16 +50,20 @@ Every change goes through Godot's undo history, so **Ctrl+Z reverts it**.
 
 Requirements: **Godot 4.3 or newer** (tested on 4.3 and 4.7). The plugin is pure GDScript; there is nothing to compile.
 
-1. Either install the zip: run `node scripts/package-addon.mjs` to build `build/godot-pilot-v<version>.zip`, then in Godot open the **AssetLib** tab, click **Import...**, pick the zip and click **Install**. Or copy `addons/godot_pilot` into your project's `addons/` folder by hand.
-2. Open **Project → Project Settings → Plugins** and enable **GodotPilot**.
-   Enabling it also registers a small `GodotPilotRuntime` autoload. It only answers screenshot requests while the game runs from the editor, and does nothing in exported games.
-3. The **GodotPilot** dock appears in its own column on the right side of the editor.
+1. Either install the zip: run `node scripts/package-addon.mjs` to build `build/dradron-v<version>.zip`, then in Godot open the **AssetLib** tab, click **Import...**, pick the zip and click **Install**. Or copy `addons/dradron` into your project's `addons/` folder by hand.
+2. Open **Project → Project Settings → Plugins** and enable **Dradron**.
+   Enabling it also registers a small `DradronRuntime` autoload. It only answers screenshot requests while the game runs from the editor, and does nothing in exported games.
+3. The **Dradron** dock appears in its own column on the right side of the editor.
 
 ### Updating
 
-Open **Settings (gear) → Updates → Install update…** and pick the new zip. GodotPilot checks the package, switches itself off, replaces its files in `addons/godot_pilot`, switches back on and says "GodotPilot updated to vX" in the chat. Chats and settings are kept, and there is no need to delete the addon or restart the editor. (Updates are refused while the agent is working; stop it or let it finish first.)
+Open **Settings (gear) → Updates → Install update…** and pick the new zip. Dradron checks the package, switches itself off, replaces its files in `addons/dradron`, switches back on and says "Dradron updated to vX" in the chat. Chats and settings are kept, and there is no need to delete the addon or restart the editor. (Updates are refused while the agent is working; stop it or let it finish first.)
 
-Importing the zip through the AssetLib tab instead also works, but then **restart the editor** right afterwards: Godot hot-reloads changed scripts into the running plugin, and a task in progress can crash the editor. GodotPilot notices when its files change this way and shows a **Restart editor** button.
+### Coming from GodotPilot
+
+Dradron was called GodotPilot before version 0.8.0. In a project that still has GodotPilot, open its **Settings → Updates → Install update…** and pick `build/godotpilot-to-dradron-v<version>.zip` (built by the same script). It installs Dradron in `addons/dradron`, and on its first start Dradron copies your settings (API keys, model, permissions, bridge token), moves your saved chats, replaces the `GodotPilotRuntime` autoload with `DradronRuntime`, adds an `addons/dradron` line next to an `addons/godot_pilot` one in `.gitignore`, and removes the old `addons/godot_pilot` folder. External MCP setups keep working: the MCP server still reads the old `GODOT_PILOT_*` variables, but the server name in new configs is `dradron`.
+
+Importing the zip through the AssetLib tab instead also works, but then **restart the editor** right afterwards: Godot hot-reloads changed scripts into the running plugin, and a task in progress can crash the editor. Dradron notices when its files change this way and shows a **Restart editor** button.
 
 ## Choose a model provider
 
@@ -75,7 +79,7 @@ Click the gear button in the dock to open the settings.
 API keys are stored in **Godot's editor settings for your user account**, never in the project folder, so they cannot end up in version control.
 
 Notes on Claude:
-- Current Claude models choose for themselves how much to think. GodotPilot sets the depth with *Effort* and never sends `temperature`, because these models reject it.
+- Current Claude models choose for themselves how much to think. Dradron sets the depth with *Effort* and never sends `temperature`, because these models reject it.
 - On the official API, Opus 5.5 and Sonnet 5.5 requests opt into Anthropic's server-side refusal fallback. A declined request is retried on Anthropic's recommended fallback model. You can turn this off in Settings.
 
 ## Use your Claude subscription
@@ -83,12 +87,12 @@ Notes on Claude:
 If you have a Claude Pro or Max plan, you can use it in the dock instead of an API key:
 
 1. Install **Claude Code**, Anthropic's official CLI, once: `npm install -g @anthropic-ai/claude-code`. The settings dialog links to the other install options.
-2. Open GodotPilot settings, choose **Claude subscription**, and click **Sign in with Claude**. Your browser opens Claude's sign-in page; approve it, and the dialog shows your account and plan.
+2. Open Dradron settings, choose **Claude subscription**, and click **Sign in with Claude**. Your browser opens Claude's sign-in page; approve it, and the dialog shows your account and plan.
 3. Pick a model (`sonnet`, `opus`, `haiku` or a full model id) and chat.
 
-How it works: GodotPilot runs Claude Code in the background, with its own built-in tools turned off and only GodotPilot's tools connected. The connection uses the plugin's built-in MCP endpoint on `127.0.0.1`. Usage comes out of your plan, and the dock footer shows how much of your five-hour and weekly limits you've used. Tool calls still go through the dock's approvals and the editor's undo history. Stopping and continuing a chat resumes the same Claude Code session.
+How it works: Dradron runs Claude Code in the background, with its own built-in tools turned off and only Dradron's tools connected. The connection uses the plugin's built-in MCP endpoint on `127.0.0.1`. Usage comes out of your plan, and the dock footer shows how much of your five-hour and weekly limits you've used. Tool calls still go through the dock's approvals and the editor's undo history. Stopping and continuing a chat resumes the same Claude Code session.
 
-Signing in happens in Claude Code, Anthropic's own app. GodotPilot never handles your Claude credentials. Anthropic's terms limit subscription use to its own apps, which is why GodotPilot goes through Claude Code rather than signing you in itself. Check Anthropic's current terms if you plan to redistribute this setup.
+Signing in happens in Claude Code, Anthropic's own app. Dradron never handles your Claude credentials. Anthropic's terms limit subscription use to its own apps, which is why Dradron goes through Claude Code rather than signing you in itself. Check Anthropic's current terms if you plan to redistribute this setup.
 
 ## Using the chat dock
 
@@ -98,7 +102,7 @@ Signing in happens in Claude Code, Anthropic's own app. GodotPilot never handles
 - **Images**: press **Ctrl+V** to paste a screenshot (e.g. after Win+Shift+S), drag images from the FileSystem dock or File Explorer onto the chat, or use **+ → Attach image… / Attach editor screenshot**. Large images are scaled to 1568 px.
 - **Context chips** attach the scene tree, the selected nodes, the open script or the latest errors to your next message.
 - **Fix errors** collects the errors from the Output panel and the Debugger and asks the agent to fix them. The agent then validates its changes and runs the scene again.
-- **History**: chats are saved under `user://godot_pilot/chats/` (in Godot's per-project user data folder, not in your project). Reopen them from the clock button.
+- **History**: chats are saved under `user://dradron/chats/` (in Godot's per-project user data folder, not in your project). Reopen them from the clock button.
 - **Undo**: node and property changes go into the scene's undo history; file writes go into the editor's global history. Press **Ctrl+Z** to revert them.
 
 Example requests:
@@ -109,7 +113,7 @@ Example requests:
 >
 > Add a pause menu with Resume and Quit buttons.
 
-## Using GodotPilot from Claude Code, Cursor or Claude Desktop (MCP)
+## Using Dradron from Claude Code, Cursor or Claude Desktop (MCP)
 
 While the plugin is enabled, the editor offers its tools to MCP clients in two ways. Both listen on **127.0.0.1 only** and require a random token:
 
@@ -121,7 +125,7 @@ While the plugin is enabled, the editor offers its tools to MCP clients in two w
 Settings → **Copy `claude mcp add` (HTTP, no Node needed)**, then paste the command in a terminal. It looks like this:
 
 ```bash
-claude mcp add --transport http godot-pilot --scope user http://127.0.0.1:6551/mcp --header "Authorization: Bearer <token from settings>"
+claude mcp add --transport http dradron --scope user http://127.0.0.1:6551/mcp --header "Authorization: Bearer <token from settings>"
 ```
 
 ### Through the Node server (stdio clients)
@@ -134,24 +138,24 @@ npm install
 npm run build        # produces mcp-server/dist/index.js
 ```
 
-Node 20 or newer is required. Once the package is published, `npx -y godot-pilot-mcp` will also work. Until then, point your client at the built `dist/index.js` as shown below.
+Node 20 or newer is required. Once the package is published, `npx -y dradron-mcp` will also work. Until then, point your client at the built `dist/index.js` as shown below.
 
 #### 2. Register it with your MCP client
 
-The token does **not** need to go into the config. When GodotPilot starts the bridge, it writes the port and token to a file in your user config folder, outside any project:
+The token does **not** need to go into the config. When Dradron starts the bridge, it writes the port and token to a file in your user config folder, outside any project:
 
-- Windows: `%APPDATA%\godot_pilot\bridge-6550.json`
-- macOS: `~/Library/Application Support/godot_pilot/bridge-6550.json`
-- Linux: `~/.config/godot_pilot/bridge-6550.json`
+- Windows: `%APPDATA%\dradron\bridge-6550.json`
+- macOS: `~/Library/Application Support/dradron/bridge-6550.json`
+- Linux: `~/.config/dradron/bridge-6550.json`
 
-The MCP server reads that file. If you turn the file off, pass the token yourself with `GODOT_PILOT_TOKEN`.
+The MCP server reads that file. If you turn the file off, pass the token yourself with `DRADRON_TOKEN`.
 
 The settings dialog has buttons that copy a ready-made config. In the examples below, use your own path to the built server.
 
 **Claude Code** (CLI, user-wide):
 
 ```bash
-claude mcp add godot-pilot --scope user -e GODOT_PILOT_PORT=6550 -- node /path/to/godot-pilot/mcp-server/dist/index.js
+claude mcp add dradron --scope user -e DRADRON_PORT=6550 -- node /path/to/dradron/mcp-server/dist/index.js
 ```
 
 or a project-level `.mcp.json`:
@@ -159,10 +163,10 @@ or a project-level `.mcp.json`:
 ```json
 {
   "mcpServers": {
-    "godot-pilot": {
+    "dradron": {
       "command": "node",
-      "args": ["/path/to/godot-pilot/mcp-server/dist/index.js"],
-      "env": { "GODOT_PILOT_PORT": "6550" }
+      "args": ["/path/to/dradron/mcp-server/dist/index.js"],
+      "env": { "DRADRON_PORT": "6550" }
     }
   }
 }
@@ -173,10 +177,10 @@ or a project-level `.mcp.json`:
 ```json
 {
   "mcpServers": {
-    "godot-pilot": {
+    "dradron": {
       "command": "node",
-      "args": ["C:\\path\\to\\godot-pilot\\mcp-server\\dist\\index.js"],
-      "env": { "GODOT_PILOT_PORT": "6550" }
+      "args": ["C:\\path\\to\\dradron\\mcp-server\\dist\\index.js"],
+      "env": { "DRADRON_PORT": "6550" }
     }
   }
 }
@@ -184,7 +188,7 @@ or a project-level `.mcp.json`:
 
 **Cursor**: add the same `mcpServers` entry to `.cursor/mcp.json`.
 
-On Windows, when you use `npx` instead of `node`, wrap the command as `"command": "cmd", "args": ["/c", "npx", "-y", "godot-pilot-mcp"]`.
+On Windows, when you use `npx` instead of `node`, wrap the command as `"command": "cmd", "args": ["/c", "npx", "-y", "dradron-mcp"]`.
 
 #### 3. Use it
 
@@ -192,16 +196,16 @@ Open your project in Godot with the plugin enabled, then ask your agent somethin
 
 - Calls from MCP clients run without approval by default. Enable *Approval → Ask in the dock before MCP write calls* to review them in the dock.
 - The dock footer shows the bridge status (listening, or client connected), and MCP calls appear as cards labelled `MCP ·`.
-- If Godot isn't running, tool calls return a clear error, and the server reconnects automatically on the next call. It also offers a `godot_pilot_status` tool that checks the connection and reloads the tool list.
+- If Godot isn't running, tool calls return a clear error, and the server reconnects automatically on the next call. It also offers a `dradron_status` tool that checks the connection and reloads the tool list.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `GODOT_PILOT_PORT` | `6550` | Bridge port (must match the plugin's setting) |
-| `GODOT_PILOT_TOKEN` | from the discovery file | Bridge token, if the discovery file is turned off |
+| `DRADRON_PORT` | `6550` | Bridge port (must match the plugin's setting) |
+| `DRADRON_TOKEN` | from the discovery file | Bridge token, if the discovery file is turned off |
 
 ## Tools
 
-GodotPilot has 235 tools. Read tools never change anything. Write tools ask first (see *Approvals* under [Using the chat dock](#using-the-chat-dock)), and nearly all of them can be undone with Ctrl+Z.
+Dradron has 235 tools. Read tools never change anything. Write tools ask first (see *Approvals* under [Using the chat dock](#using-the-chat-dock)), and nearly all of them can be undone with Ctrl+Z.
 
 **Tool profiles keep requests small.** Sending every tool description with every message would cost tens of thousands of tokens, so by default (*Settings > Tools > Smart*) the model is offered the core groups plus the groups your project actually uses: tile map tools appear once a scene has a TileMapLayer, debugger tools while the game runs, 3D tools in 3D projects, and so on. Everything else stays one step away: the model calls `find_tools` to search all 235 tools and `call_tool` to run one, with the same approvals and undo. You can set any group to Always or Off, or switch to *All* to offer every tool (useful for MCP clients with large context windows).
 
@@ -253,7 +257,7 @@ GodotPilot has 235 tools. Read tools never change anything. Write tools ask firs
 | `get_godot_guidelines` | read | Best practices the agent follows: project structure and naming, GDScript standards, scenes, performance, UI, signals, resources, physics, input, saving, 2D/3D, mobile, multiplayer |
 | `open_in_editor` / `select_in_filesystem` / `set_main_screen` | read | Show things to the user |
 | `editor_undo` / `editor_redo` | write | Same as Ctrl+Z / Ctrl+Shift+Z |
-| `get_editor_setting` / `set_editor_setting` | read / write | Editor settings (GodotPilot's own settings are off limits) |
+| `get_editor_setting` / `set_editor_setting` | read / write | Editor settings (Dradron's own settings are off limits) |
 | `run_gdscript` | write, always asks | Run a GDScript snippet in the editor and return its result |
 
 **Running, playtesting and building**
@@ -364,7 +368,7 @@ GodotPilot has 235 tools. Read tools never change anything. Write tools ask firs
 
 The "always asks" tools (`run_shell_command`, `run_gdscript`, `game_eval`, `install_asset`, `build_csharp`) can run arbitrary code. They ask for approval even when *Auto-approve* is on, unless you also enable *Also run terminal commands and editor scripts without asking*.
 
-The `game_*` tools talk to the running game through the `GodotPilotRuntime` autoload, which the plugin adds while it is enabled. The autoload only answers when the game was started from the editor, so it does nothing in exported games.
+The `game_*` tools talk to the running game through the `DradronRuntime` autoload, which the plugin adds while it is enabled. The autoload only answers when the game was started from the editor, so it does nothing in exported games.
 
 Each tool returns `{ "ok": bool, "result": ..., "error": "..." }`. Screenshots also carry `images`.
 
@@ -387,7 +391,7 @@ Each tool returns `{ "ok": bool, "result": ..., "error": "..." }`. Screenshots a
 
 ## Security and privacy
 
-- **No telemetry.** GodotPilot only talks to the model provider you configure, and to MCP clients on your own machine.
+- **No telemetry.** Dradron only talks to the model provider you configure, and to MCP clients on your own machine.
 - **Secrets stay out of the project.** API keys and the bridge token live in Godot's per-user editor settings. The discovery file lives in your user config folder. Chats are saved under `user://`. The test suite scans every file under `res://`, including `.godot/`, to make sure no key or token is written there.
 - **The bridge is local and authenticated.** It binds `127.0.0.1` only, and a client must send the token as its first message or it is disconnected. You can regenerate the token in Settings.
 - **Path checks.** Paths must start with `res://`, cannot contain `..` or escape the project, and cannot target `.godot/` or the plugin's own folder. Only text file types can be written.
@@ -404,7 +408,7 @@ Then open `examples/demo_project/project.godot` in Godot 4.3+ and try the exampl
 ## Development and tests
 
 ```
-addons/godot_pilot/
+addons/dradron/
   plugin.gd               EditorPlugin: dock, bridge, settings, debugger plugin
   settings.gd             EditorSettings access (keys, models, bridge)
   ui/                     chat dock, message view (markdown + tool cards), settings dialog
@@ -446,7 +450,7 @@ node scripts/godot-test.mjs --e2e mcp-server/test/e2e-godot.mjs  # real editor +
 - **Undo covers edits, not file-level scene operations.** Undo covers node edits, property changes, signal connections, script attachment, file writes and the main scene setting. Creating a scene file, opening a scene and saving are file operations and are not undone by Ctrl+Z.
 - **`validate_script` reports only the first parse error per file.** It runs `godot --check-only` in a background process, which takes about a second and stops at the first error.
 - **`get_output_log` reads the editor's Output and Debugger panels through the editor UI tree**, because Godot has no public API for them. It is tested on Godot 4.3 and 4.7. If a future Godot version changes those panels, it falls back to the game's log file.
-- **`capture_viewport` needs a renderer.** It returns a clear error in a headless editor. Game screenshots need the `GodotPilotRuntime` autoload, which the plugin adds when you enable it.
+- **`capture_viewport` needs a renderer.** It returns a clear error in a headless editor. Game screenshots need the `DradronRuntime` autoload, which the plugin adds when you enable it.
 - **Closed scenes and other projects are out of reach.** Tools work on the edited scene and the open project.
 - **The MCP package is not on npm yet.** Use the local `dist/index.js` path.
 

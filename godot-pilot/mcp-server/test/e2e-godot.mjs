@@ -1,4 +1,4 @@
-// End-to-end acceptance test through MCP: real Godot editor (headless) + GodotPilot bridge +
+// End-to-end acceptance test through MCP: real Godot editor (headless) + Dradron bridge +
 // the built MCP server + the MCP SDK client. Run with:
 //   node scripts/godot-test.mjs --e2e mcp-server/test/e2e-godot.mjs
 //
@@ -15,7 +15,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const serverJs = path.join(here, "..", "dist", "index.js");
-const project = process.env.GODOT_PILOT_PROJECT;
+const project = process.env.DRADRON_PROJECT;
 
 let passed = 0;
 async function step(name, fn) {
@@ -49,7 +49,7 @@ async function call(name, args = {}) {
 console.log("\n=== MCP end-to-end ===");
 await step("tools listed from the plugin", async () => {
   // The server may still be connecting; the status tool forces it.
-  await client.callTool({ name: "godot_pilot_status", arguments: {} });
+  await client.callTool({ name: "dradron_status", arguments: {} });
   const { tools } = await client.listTools();
   const names = tools.map((t) => t.name);
   for (const n of ["create_scene", "add_node", "create_script", "run_project", "capture_viewport"]) assert.ok(names.includes(n), `missing ${n}`);
@@ -57,7 +57,7 @@ await step("tools listed from the plugin", async () => {
 });
 await step("get_project_info", async () => {
   const { data } = await call("get_project_info");
-  assert.equal(data.name, "GodotPilot Demo");
+  assert.equal(data.name, "Dradron Demo");
 });
 await step("create player scene", () => call("create_scene", { path: "res://e2e/player.tscn", root_type: "CharacterBody2D", root_name: "Player" }));
 await step("collision shape", () => call("add_node", { type: "CollisionShape2D", properties: { shape: { _type: "RectangleShape2D", size: [28, 28] } } }));

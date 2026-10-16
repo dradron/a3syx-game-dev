@@ -3,12 +3,12 @@ extends RefCounted
 ## Agent loop, provider and dock tests against tests/mock-llm-server.mjs. Run with:
 ##   node scripts/godot-test.mjs --mock agent_tests.gd
 
-const Settings = preload("res://addons/godot_pilot/settings.gd")
-const AgentLoop = preload("res://addons/godot_pilot/agent/agent_loop.gd")
-const Anthropic = preload("res://addons/godot_pilot/agent/providers/anthropic_provider.gd")
-const OpenAI = preload("res://addons/godot_pilot/agent/providers/openai_provider.gd")
-const Ollama = preload("res://addons/godot_pilot/agent/providers/ollama_provider.gd")
-const MessageView = preload("res://addons/godot_pilot/ui/message_view.gd")
+const Settings = preload("res://addons/dradron/settings.gd")
+const AgentLoop = preload("res://addons/dradron/agent/agent_loop.gd")
+const Anthropic = preload("res://addons/dradron/agent/providers/anthropic_provider.gd")
+const OpenAI = preload("res://addons/dradron/agent/providers/openai_provider.gd")
+const Ollama = preload("res://addons/dradron/agent/providers/ollama_provider.gd")
+const MessageView = preload("res://addons/dradron/ui/message_view.gd")
 
 var plugin: EditorPlugin
 var passes := 0
@@ -31,7 +31,7 @@ func run(p: EditorPlugin) -> void:
 		plugin.get_tree().quit(2)
 		return
 	base = "http://127.0.0.1:%d" % port
-	print("\n=== GodotPilot agent tests (Godot %s, mock on %s) ===" % [Engine.get_version_info().string, base])
+	print("\n=== Dradron agent tests (Godot %s, mock on %s) ===" % [Engine.get_version_info().string, base])
 	_configure()
 	await plugin.executor.execute("create_scene", {"path": "res://agent_test.tscn", "root_type": "Node2D"}, "mcp")
 
@@ -271,8 +271,8 @@ func _test_continue_and_update_guard() -> void:
 	Settings.set_value("auto_approve", true)
 	var dock: Control = plugin.dock
 	# A chat that was saved mid-task (Godot closed while working) offers Continue.
-	var path := "user://godot_pilot/chats/crashed_test.json"
-	DirAccess.make_dir_recursive_absolute("user://godot_pilot/chats")
+	var path := "user://dradron/chats/crashed_test.json"
+	DirAccess.make_dir_recursive_absolute("user://dradron/chats")
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	f.store_string(JSON.stringify({"id": "crashed_test", "title": "crashed", "in_progress": true, "history": [{"role": "user", "content": [{"type": "text", "text": "make a sprite"}]}]}, "", false))
 	f.close()
@@ -291,7 +291,7 @@ func _test_continue_and_update_guard() -> void:
 						texts.append(b.text)
 		check("Continue where you left off." in texts, "Continue resumes the task", texts)
 	DirAccess.remove_absolute(path)
-	# Update guard: GodotPilot's files changing asks for a restart and blocks new messages.
+	# Update guard: Dradron's files changing asks for a restart and blocks new messages.
 	var stamp: String = plugin.addon_stamp()
 	check(stamp != "" and stamp == plugin.addon_stamp(), "addon stamp is stable while nothing changes")
 	dock._new_chat()
@@ -341,7 +341,7 @@ func _test_dock_flow() -> void:
 	await _wait_idle(dock)
 	check(root().has_node("MockSprite"), "approved call ran")
 	check(not dock._send_btn.running and dock._send_btn.tooltip_text.begins_with("Send"), "back to Send when the run ends")
-	var saved := DirAccess.get_files_at("user://godot_pilot/chats")
+	var saved := DirAccess.get_files_at("user://dradron/chats")
 	check(saved.size() >= 1, "chat history saved", saved)
 	var last_msg: Dictionary = dock.agent.history[-1]
 	check(typeof(last_msg.get("_run")) == TYPE_DICTIONARY and last_msg._run.reason == "done" and float(last_msg._run.seconds) >= 0.0, "run outcome and duration recorded", last_msg.get("_run"))
@@ -349,7 +349,7 @@ func _test_dock_flow() -> void:
 		return dock._messages.find_children("*", "Label", true, false).filter(func(l: Label) -> bool: return l.text.begins_with("Done in ")).size()
 	check(done_rows.call() == 1, "'Done in …' shown under the reply")
 	check(dock.format_duration(8.2) == "8s" and dock.format_duration(83) == "1m 23s" and dock.format_duration(3720) == "1h 2m", "duration format")
-	dock._load_chat_file("user://godot_pilot/chats/%s.json" % dock._chat_id)
+	dock._load_chat_file("user://dradron/chats/%s.json" % dock._chat_id)
 	await plugin.get_tree().process_frame
 	check(done_rows.call() == 1, "'Done in …' shown again when the chat is reopened")
 	var undo := plugin.get_undo_redo()

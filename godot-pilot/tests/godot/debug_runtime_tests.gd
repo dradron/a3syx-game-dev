@@ -24,7 +24,7 @@ func run(p: EditorPlugin) -> void:
 	var efs := EditorInterface.get_resource_filesystem()
 	while efs.is_scanning():
 		await plugin.get_tree().process_frame
-	print("\n=== GodotPilot debugger and runtime extras tests (Godot %s) ===" % Engine.get_version_info().string)
+	print("\n=== Dradron debugger and runtime extras tests (Godot %s) ===" % Engine.get_version_info().string)
 	await _test_not_running()
 	await _test_breakpoints()
 	await _test_extras()
@@ -155,7 +155,7 @@ func _test_breakpoints() -> void:
 	check(r.locals.get("local_a") == 5 and r.members.get("count") == 0 and r.members.get("label") == "hi", "locals and members of the top frame", r)
 	check(r.can_step == true and not r.has("globals"), "can step; globals only on request")
 	var with_globals: Dictionary = await t("debug_get_state", {"include_globals": true})
-	check(with_globals.ok and with_globals.result.get("globals", {}).has("GodotPilotRuntime"), "include_globals lists autoloads", with_globals.get("result"))
+	check(with_globals.ok and with_globals.result.get("globals", {}).has("DradronRuntime"), "include_globals lists autoloads", with_globals.get("result"))
 
 	var busy: Dictionary = await t("game_get_property", {"properties": ["count"]})
 	check(not busy.ok and "paused in the debugger" in busy.error, "runtime requests fail fast while paused", busy.error)
@@ -261,8 +261,8 @@ func _test_extras() -> void:
 	check(ft.ok and ft.result.count == 4 and ft.result.nodes[0].path == ".", "game_find_nodes by base class", ft.get("result"))
 	var fg: Dictionary = await t("game_find_nodes", {"group": "enemies", "type": "Sprite2D"})
 	check(fg.ok and fg.result.count == 2, "game_find_nodes by group", fg.get("result"))
-	var fa: Dictionary = await t("game_find_nodes", {"name": "GodotPilot*", "path": "/root"})
-	check(fa.ok and fa.result.count == 1 and fa.result.nodes[0].path == "/root/GodotPilotRuntime", "game_find_nodes from /root reaches autoloads", fa.get("result"))
+	var fa: Dictionary = await t("game_find_nodes", {"name": "Dradron*", "path": "/root"})
+	check(fa.ok and fa.result.count == 1 and fa.result.nodes[0].path == "/root/DradronRuntime", "game_find_nodes from /root reaches autoloads", fa.get("result"))
 	var fnone: Dictionary = await t("game_find_nodes", {"name": "zzz*"})
 	check(fnone.ok and fnone.result.count == 0, "no matches is an empty list")
 	var fbad: Dictionary = await t("game_find_nodes")

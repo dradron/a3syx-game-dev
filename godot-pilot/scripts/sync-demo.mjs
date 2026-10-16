@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Puts addons/godot_pilot into examples/demo_project so the demo can be opened in Godot.
+// Puts addons/dradron into examples/demo_project so the demo can be opened in Godot.
 //   node scripts/sync-demo.mjs          copy (default)
 //   node scripts/sync-demo.mjs --link   link instead (a junction on Windows), for plugin development
 
@@ -8,9 +8,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const src = path.join(root, "addons", "godot_pilot");
+const src = path.join(root, "addons", "dradron");
 const dstDir = path.join(root, "examples", "demo_project", "addons");
-const dst = path.join(dstDir, "godot_pilot");
+const dst = path.join(dstDir, "dradron");
 
 fs.mkdirSync(dstDir, { recursive: true });
 fs.rmSync(dst, { recursive: true, force: true });

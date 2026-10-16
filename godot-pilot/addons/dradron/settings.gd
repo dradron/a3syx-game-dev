@@ -1,0 +1,151 @@
+@tool
+extends RefCounted
+## Typed access to Dradron's EditorSettings entries.
+## Everything here lives in the per-user editor settings file, never under res://.
+
+const PREFIX := "dradron/"
+
+const PROVIDERS := ["claude_code", "anthropic", "openai", "ollama"]
+const EFFORTS := ["default", "low", "medium", "high", "xhigh", "max"]
+const RESPONSE_STYLES := ["concise", "detailed"]
+
+const DEFAULTS := {
+	"provider": "claude_code",
+	"anthropic/api_key": "",
+	"anthropic/base_url": "https://api.anthropic.com",
+	"anthropic/model": "claude-sonnet-5-5",
+	"anthropic/max_tokens": 64000,
+	"anthropic/effort": "medium",
+	"anthropic/refusal_fallback": true,
+	"openai/api_key": "",
+	"openai/base_url": "https://api.openai.com/v1",
+	"openai/model": "",
+	"openai/max_tokens": 8192,
+	"ollama/base_url": "http://localhost:11434",
+	"ollama/model": "",
+	"ollama/max_tokens": 0,
+	"claude_code/path": "",
+	"claude_code/model": "sonnet",
+	"claude_code/resolved_models": {},
+	"temperature": 0.2,
+	"auto_approve": false,
+	"auto_approve_dangerous": false,
+	"response_style": "concise",
+	"git/allow_push": false,
+	"ui/font_size": 14,
+	"tools/profile": "smart",
+	"agent/editor_context": true,
+	"tools/groups": {},
+	"web_access": true,
+	"max_iterations": 25,
+	"tool_result_limit_kb": 20,
+	"bridge/enabled": true,
+	"bridge/port": 6550,
+	"bridge/http_port": 6551,
+	"bridge/token": "",
+	"bridge/require_approval": false,
+	"bridge/write_token_file": true,
+	"mcp/server_command": "npx -y dradron-mcp",
+}
+
+## What Claude Code's short model names currently point to. Updated from what Claude Code
+## actually reports (see remember_model), so newer releases show up without a plugin update.
+const CLAUDE_CODE_ALIASES := {"sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5", "haiku": "claude-haiku-5-5"}
+
+## Suggested models per provider, shown in the dock's model dropdown.
+const MODEL_PRESETS := {
+	"anthropic": ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"],
+	"openai": [],
+	"ollama": [],
+	"claude_code": ["sonnet", "opus", "haiku"],
+}
+
+
+static func _es() -> EditorSettings:
+	return EditorInterface.get_editor_settings()
+
+
+static func get_value(key: String) -> Variant:
+	var es := _es()
+	var full := PREFIX + key
+	if es.has_setting(full):
+		return es.get_setting(full)
+	return DEFAULTS.get(key)
+
+
+static func set_value(key: String, value: Variant) -> void:
+	_es().set_setting(PREFIX + key, value)
+
+
+static func provider() -> String:
+	var p := str(get_value("provider"))
+	return p if p in PROVIDERS else "anthropic"
+
+
+static func provider_value(key: String) -> Variant:
+	return get_value(provider() + "/" + key)
+
+
+static func register_all() -> void:
+	var es := _es()
+	for key: String in DEFAULTS:
+		var full := PREFIX + key
+		var default_value: Variant = DEFAULTS[key]
+		if not es.has_setting(full):
+			es.set_setting(full, default_value)
+		es.set_initial_value(full, default_value, false)
+		var info := {"name": full, "type": typeof(default_value)}
+		if key.ends_with("api_key") or key == "bridge/token":
+			info["hint"] = PROPERTY_HINT_PASSWORD
+		elif key == "provider":
+			info["hint"] = PROPERTY_HINT_ENUM
+			info["hint_string"] = ",".join(PROVIDERS)
+		elif key == "response_style":
+			info["hint"] = PROPERTY_HINT_ENUM
+			info["hint_string"] = ",".join(RESPONSE_STYLES)
+		elif key == "anthropic/effort":
+			info["hint"] = PROPERTY_HINT_ENUM
+			info["hint_string"] = ",".join(EFFORTS)
+		elif key == "ui/font_size":
+			info["hint"] = PROPERTY_HINT_RANGE
+			info["hint_string"] = "10,24,1"
+		elif key == "bridge/port" or key == "bridge/http_port":
+			info["hint"] = PROPERTY_HINT_RANGE
+			info["hint_string"] = "1024,65535,1"
+		es.add_property_info(info)
+	if str(get_value("bridge/token")) == "":
+		set_value("bridge/token", generate_token())
+
+
+## The full model id behind a Claude Code model name ("opus" -> "claude-opus-5-5").
+static func model_version(name: String) -> String:
+	if name.begins_with("claude-"):
+		return name
+	var learned: Variant = get_value("claude_code/resolved_models")
+	if typeof(learned) == TYPE_DICTIONARY and learned.has(name):
+		return str(learned[name])
+	return str(CLAUDE_CODE_ALIASES.get(name, ""))
+
+
+## Records which model a Claude Code name resolved to, as reported by Claude Code itself.
+static func remember_model(name: String, model_id: String) -> void:
+	if name == "" or model_id == "" or name == model_id:
+		return
+	var learned: Variant = get_value("claude_code/resolved_models")
+	var d: Dictionary = learned.duplicate() if typeof(learned) == TYPE_DICTIONARY else {}
+	if str(d.get(name, "")) != model_id:
+		d[name] = model_id
+		set_value("claude_code/resolved_models", d)
+
+
+static func generate_token() -> String:
+	return Crypto.new().generate_random_bytes(24).hex_encode()
+
+
+## Directory outside the project where the bridge writes its discovery file.
+static func discovery_dir() -> String:
+	return OS.get_config_dir().path_join("dradron")
+
+
+static func discovery_file(port: int) -> String:
+	return discovery_dir().path_join("bridge-%d.json" % port)

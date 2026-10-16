@@ -1,13 +1,13 @@
 @tool
 extends RefCounted
-## In-editor update test: builds a GodotPilot zip from the installed addon (marked as a new
+## In-editor update test: builds a Dradron zip from the installed addon (marked as a new
 ## version), installs it with the updater the way Settings > Install update does, and checks
 ## the plugin comes back with the new files and working tools. Run with:
 ##   node scripts/godot-test.mjs update_tests.gd
 
-const Updater = preload("res://addons/godot_pilot/ui/updater.gd")
-const ADDON := "res://addons/godot_pilot"
-const PLUGIN := "godot_pilot"
+const Updater = preload("res://addons/dradron/ui/updater.gd")
+const ADDON := "res://addons/dradron"
+const PLUGIN := "dradron"
 
 var passes := 0
 var failures: Array[String] = []
@@ -16,23 +16,23 @@ var tree: SceneTree
 
 func run(plugin: EditorPlugin) -> void:
 	# The plugin that owns this object is replaced during the test; keep ourselves alive.
-	Engine.set_meta("godot_pilot_update_test", self)
+	Engine.set_meta("dradron_update_test", self)
 	tree = plugin.get_tree()
 	for i in 10:
 		await tree.process_frame
 	while EditorInterface.get_resource_filesystem().is_scanning():
 		await tree.process_frame
-	print("\n=== GodotPilot update tests (Godot %s) ===" % Engine.get_version_info().string)
+	print("\n=== Dradron update tests (Godot %s) ===" % Engine.get_version_info().string)
 
 	print("\n-- package checks")
-	var tmp := OS.get_cache_dir().path_join("godot_pilot_update_test")
+	var tmp := OS.get_cache_dir().path_join("dradron_update_test")
 	DirAccess.make_dir_recursive_absolute(tmp)
 	var bad_zip := tmp.path_join("not_pilot.zip")
 	_write_zip(bad_zip, {"hello/readme.txt": "hi".to_utf8_buffer()})
 	var bad: Dictionary = Updater.read_package(bad_zip)
-	check(not bad.ok and "not a GodotPilot package" in bad.error, "zip without the addon is refused", bad.error)
+	check(not bad.ok and "not a Dradron package" in bad.error, "zip without the addon is refused", bad.error)
 	var evil_zip := tmp.path_join("evil.zip")
-	_write_zip(evil_zip, {"addons/godot_pilot/plugin.cfg": "[plugin]\nversion=\"1\"".to_utf8_buffer(), "addons/godot_pilot/plugin.gd": PackedByteArray(), "addons/godot_pilot/../../evil.gd": "x".to_utf8_buffer()})
+	_write_zip(evil_zip, {"addons/dradron/plugin.cfg": "[plugin]\nversion=\"1\"".to_utf8_buffer(), "addons/dradron/plugin.gd": PackedByteArray(), "addons/dradron/../../evil.gd": "x".to_utf8_buffer()})
 	var evil: Dictionary = Updater.read_package(evil_zip)
 	check(not evil.ok and "unsafe path" in evil.error, "zip with ../ paths is refused", evil.error)
 
@@ -42,10 +42,10 @@ func run(plugin: EditorPlugin) -> void:
 	var re := RegEx.create_from_string("version=\"[^\"]*\"")
 	files["plugin.cfg"] = re.sub(cfg, "version=\"9.9.9\"").to_utf8_buffer()
 	files["UPDATE_MARKER.txt"] = "new build".to_utf8_buffer()
-	var zip_path := tmp.path_join("godot-pilot-test-update.zip")
+	var zip_path := tmp.path_join("dradron-test-update.zip")
 	var entries := {}
 	for rel: String in files:
-		entries["godot-pilot-9.9.9/addons/godot_pilot/" + rel] = files[rel]
+		entries["dradron-9.9.9/addons/dradron/" + rel] = files[rel]
 	_write_zip(zip_path, entries)
 	var pkg: Dictionary = Updater.read_package(zip_path)
 	check(pkg.ok and pkg.version == "9.9.9" and pkg.files.has("ui/chat_dock.gd"), "package read (top folder stripped)", pkg.get("error"))
@@ -61,7 +61,7 @@ func run(plugin: EditorPlugin) -> void:
 		await tree.process_frame
 		if not EditorInterface.is_plugin_enabled(PLUGIN):
 			saw_disabled = true
-		elif saw_disabled and EditorInterface.get_base_control().find_child("GodotPilotUpdater", true, false) == null:
+		elif saw_disabled and EditorInterface.get_base_control().find_child("DradronUpdater", true, false) == null:
 			break
 	check(saw_disabled, "plugin was switched off during the update")
 	check(EditorInterface.is_plugin_enabled(PLUGIN), "plugin is enabled again")
@@ -76,14 +76,14 @@ func run(plugin: EditorPlugin) -> void:
 		var texts: Array = []
 		for c in new_plugin.dock._messages.find_children("*", "RichTextLabel", true, false):
 			texts.append((c as RichTextLabel).get_parsed_text())
-		check(texts.any(func(t: String) -> bool: return t.contains("GodotPilot updated to 9.9.9")), "the chat says it was updated", texts)
+		check(texts.any(func(t: String) -> bool: return t.contains("Dradron updated to 9.9.9")), "the chat says it was updated", texts)
 		var r: Dictionary = await new_plugin.executor.execute("get_project_info", {}, "mcp")
 		check(r.ok, "tools work after the update", r.get("error"))
 
 	print("\n=== %d passed, %d failed ===" % [passes, failures.size()])
 	for fl in failures:
 		print("FAILED: ", fl)
-	Engine.remove_meta("godot_pilot_update_test")
+	Engine.remove_meta("dradron_update_test")
 	tree.quit(1 if not failures.is_empty() else 0)
 
 

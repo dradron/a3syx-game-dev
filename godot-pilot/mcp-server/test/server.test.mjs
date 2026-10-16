@@ -1,4 +1,4 @@
-// Tests the MCP server against a fake GodotPilot bridge, using the real MCP SDK client over stdio.
+// Tests the MCP server against a fake Dradron bridge, using the real MCP SDK client over stdio.
 //   npm test
 
 import { test } from "node:test";
@@ -53,7 +53,7 @@ async function connectClient(env) {
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [serverJs],
-    env: { ...process.env, GODOT_PILOT_CONFIG_DIR: path.join(process.cwd(), "no-such-dir"), ...env },
+    env: { ...process.env, DRADRON_CONFIG_DIR: path.join(process.cwd(), "no-such-dir"), ...env },
     stderr: "pipe",
   });
   const client = new Client({ name: "test", version: "1.0.0" });
@@ -69,11 +69,11 @@ async function freePort() {
 
 test("lists the plugin's tools and forwards calls", async () => {
   const bridge = await fakeBridge();
-  const client = await connectClient({ GODOT_PILOT_PORT: String(bridge.port), GODOT_PILOT_TOKEN: TOKEN });
+  const client = await connectClient({ DRADRON_PORT: String(bridge.port), DRADRON_TOKEN: TOKEN });
   try {
     const { tools } = await client.listTools();
     const names = tools.map((t) => t.name);
-    assert.deepEqual(names, ["get_open_scene", "add_node", "capture_viewport", "godot_pilot_status"]);
+    assert.deepEqual(names, ["get_open_scene", "add_node", "capture_viewport", "dradron_status"]);
     const add = tools.find((t) => t.name === "add_node");
     assert.deepEqual(add.inputSchema.required, ["type"]);
     assert.equal(add.annotations.readOnlyHint, false);
@@ -93,7 +93,7 @@ test("lists the plugin's tools and forwards calls", async () => {
     assert.equal(bad.isError, true);
     assert.match(bad.content[0].text, /Unknown tool/);
 
-    const status = await client.callTool({ name: "godot_pilot_status", arguments: {} });
+    const status = await client.callTool({ name: "dradron_status", arguments: {} });
     assert.match(status.content[0].text, /Connected to Godot 4\.7\.2-test/);
   } finally {
     await client.close();
@@ -103,17 +103,17 @@ test("lists the plugin's tools and forwards calls", async () => {
 
 test("clear error when Godot is not running, then recovers when it starts", async () => {
   const port = await freePort();
-  const client = await connectClient({ GODOT_PILOT_PORT: String(port), GODOT_PILOT_TOKEN: TOKEN });
+  const client = await connectClient({ DRADRON_PORT: String(port), DRADRON_TOKEN: TOKEN });
   let listChanged = false;
   client.setNotificationHandler(ToolListChangedNotificationSchema, () => {
     listChanged = true;
   });
   try {
     const { tools } = await client.listTools();
-    assert.deepEqual(tools.map((t) => t.name), ["godot_pilot_status"]);
+    assert.deepEqual(tools.map((t) => t.name), ["dradron_status"]);
     const r = await client.callTool({ name: "add_node", arguments: { type: "Node2D" } });
     assert.equal(r.isError, true);
-    assert.match(r.content[0].text, /Open your project in Godot with the GodotPilot plugin enabled/);
+    assert.match(r.content[0].text, /Open your project in Godot with the Dradron plugin enabled/);
 
     // Godot starts: the next call reconnects without restarting the MCP server.
     const bridge = await fakeBridge(port);
@@ -137,7 +137,7 @@ test("clear error when Godot is not running, then recovers when it starts", asyn
 
 test("wrong token is reported", async () => {
   const bridge = await fakeBridge();
-  const client = await connectClient({ GODOT_PILOT_PORT: String(bridge.port), GODOT_PILOT_TOKEN: "wrong" });
+  const client = await connectClient({ DRADRON_PORT: String(bridge.port), DRADRON_TOKEN: "wrong" });
   try {
     const r = await client.callTool({ name: "add_node", arguments: { type: "Node2D" } });
     assert.equal(r.isError, true);
@@ -153,9 +153,9 @@ test("reads the token from the plugin's discovery file", async () => {
   const os = await import("node:os");
   const bridge = await fakeBridge();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gp-cfg-"));
-  fs.mkdirSync(path.join(dir, "godot_pilot"));
-  fs.writeFileSync(path.join(dir, "godot_pilot", `bridge-${bridge.port}.json`), JSON.stringify({ port: bridge.port, token: TOKEN }));
-  const client = await connectClient({ GODOT_PILOT_PORT: String(bridge.port), GODOT_PILOT_TOKEN: "", GODOT_PILOT_CONFIG_DIR: dir });
+  fs.mkdirSync(path.join(dir, "dradron"));
+  fs.writeFileSync(path.join(dir, "dradron", `bridge-${bridge.port}.json`), JSON.stringify({ port: bridge.port, token: TOKEN }));
+  const client = await connectClient({ DRADRON_PORT: String(bridge.port), DRADRON_TOKEN: "", DRADRON_CONFIG_DIR: dir });
   try {
     const r = await client.callTool({ name: "add_node", arguments: { type: "Node3D" } });
     assert.equal(r.isError, false, r.content[0].text);

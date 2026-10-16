@@ -19,7 +19,7 @@ func run(p: EditorPlugin) -> void:
 	for i in 10:
 		await plugin.get_tree().process_frame
 	await _wait_scan()
-	print("\n=== GodotPilot node/code tool tests (Godot %s) ===" % Engine.get_version_info().string)
+	print("\n=== Dradron node/code tool tests (Godot %s) ===" % Engine.get_version_info().string)
 	await _test_change_type()
 	await _test_flags_and_instances()
 	await _test_metadata_and_lock()

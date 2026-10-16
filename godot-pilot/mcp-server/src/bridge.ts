@@ -1,4 +1,4 @@
-// WebSocket JSON-RPC client for the GodotPilot bridge running inside the Godot editor.
+// WebSocket JSON-RPC client for the Dradron bridge running inside the Godot editor.
 
 import fs from "node:fs";
 import os from "node:os";
@@ -22,7 +22,7 @@ export interface ToolResult {
 export class BridgeError extends Error {}
 
 export const NOT_RUNNING_MESSAGE =
-  "Godot is not reachable. Open your project in Godot with the GodotPilot plugin enabled " +
+  "Godot is not reachable. Open your project in Godot with the Dradron plugin enabled " +
   "(Project > Project Settings > Plugins), then try again.";
 
 /** Folder the plugin writes bridge-<port>.json into (same as Godot's OS.get_config_dir()). */
@@ -38,17 +38,23 @@ export interface Endpoint {
   source: string;
 }
 
-/** Port from GODOT_PILOT_PORT (default 6550); token from GODOT_PILOT_TOKEN or the discovery file. */
+/** Port from DRADRON_PORT (default 6550); token from DRADRON_TOKEN or the discovery file.
+ *  The GODOT_PILOT_* names and the godot_pilot discovery folder (the plugin's old name) still work. */
 export function resolveEndpoint(env: NodeJS.ProcessEnv = process.env): Endpoint {
-  const port = Number(env.GODOT_PILOT_PORT || 6550);
-  if (!Number.isInteger(port) || port <= 0 || port > 65535) throw new BridgeError(`Invalid GODOT_PILOT_PORT: ${env.GODOT_PILOT_PORT}`);
+  const portVar = env.DRADRON_PORT || env.GODOT_PILOT_PORT;
+  const port = Number(portVar || 6550);
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) throw new BridgeError(`Invalid DRADRON_PORT: ${portVar}`);
+  if (env.DRADRON_TOKEN) return { port, token: env.DRADRON_TOKEN, source: "DRADRON_TOKEN" };
   if (env.GODOT_PILOT_TOKEN) return { port, token: env.GODOT_PILOT_TOKEN, source: "GODOT_PILOT_TOKEN" };
-  const file = path.join(env.GODOT_PILOT_CONFIG_DIR || configDir(), "godot_pilot", `bridge-${port}.json`);
-  try {
-    const data = JSON.parse(fs.readFileSync(file, "utf8"));
-    if (typeof data.token === "string" && data.token) return { port, token: data.token, source: file };
-  } catch {
-    // fall through
+  const base = env.DRADRON_CONFIG_DIR || env.GODOT_PILOT_CONFIG_DIR || configDir();
+  for (const folder of ["dradron", "godot_pilot"]) {
+    const file = path.join(base, folder, `bridge-${port}.json`);
+    try {
+      const data = JSON.parse(fs.readFileSync(file, "utf8"));
+      if (typeof data.token === "string" && data.token) return { port, token: data.token, source: file };
+    } catch {
+      // try the next folder
+    }
   }
   return { port, token: "", source: "none" };
 }
@@ -93,8 +99,8 @@ export class GodotBridge {
     const ep = this.endpointProvider();
     if (!ep.token) {
       throw new BridgeError(
-        `${NOT_RUNNING_MESSAGE} (No bridge token found for port ${ep.port}: set GODOT_PILOT_TOKEN, ` +
-          `or keep "Token file" enabled in GodotPilot settings.)`,
+        `${NOT_RUNNING_MESSAGE} (No bridge token found for port ${ep.port}: set DRADRON_TOKEN, ` +
+          `or keep "Token file" enabled in Dradron settings.)`,
       );
     }
     const ws = new WebSocket(`ws://127.0.0.1:${ep.port}`, { handshakeTimeout: timeoutMs, maxPayload: 256 * 1024 * 1024 });
@@ -131,7 +137,7 @@ export class GodotBridge {
       ws.close();
       this.ws = null;
       throw new BridgeError(
-        `Godot rejected the bridge token (${(e as Error).message}). Copy the MCP config again from GodotPilot settings, ` +
+        `Godot rejected the bridge token (${(e as Error).message}). Copy the MCP config again from Dradron settings, ` +
           `or restart the MCP client after regenerating the token.`,
       );
     }

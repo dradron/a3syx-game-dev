@@ -3,7 +3,7 @@ extends RefCounted
 ## Captures README screenshots from a real (windowed) editor using the mock LLM server:
 ##   node scripts/godot-test.mjs --windowed --mock screenshots.gd -- --shots-dir=<abs path>
 
-const Settings = preload("res://addons/godot_pilot/settings.gd")
+const Settings = preload("res://addons/dradron/settings.gd")
 
 var plugin: EditorPlugin
 var tree: SceneTree

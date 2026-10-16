@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// GodotPilot MCP server: exposes the tools of a running Godot editor (GodotPilot plugin) over
+// Dradron MCP server: exposes the tools of a running Godot editor (Dradron plugin) over
 // the Model Context Protocol on stdio. Tools are not hard-coded; they are read from the plugin
 // with `list_tools`, so the editor stays the single source of truth.
 //
 // Environment:
-//   GODOT_PILOT_PORT   bridge port (default 6550)
-//   GODOT_PILOT_TOKEN  bridge token (optional; otherwise read from the plugin's discovery file)
+//   DRADRON_PORT   bridge port (default 6550)
+//   DRADRON_TOKEN  bridge token (optional; otherwise read from the plugin's discovery file)
 
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { GodotBridge, resolveEndpoint } from "./bridge.js";
@@ -13,7 +13,7 @@ import { VERSION, createServer } from "./server.js";
 
 const RECONNECT_INTERVAL_MS = 4000;
 
-const log = (msg: string) => process.stderr.write(`[godot-pilot-mcp] ${msg}
+const log = (msg: string) => process.stderr.write(`[dradron-mcp] ${msg}
 `);
 
 async function main() {

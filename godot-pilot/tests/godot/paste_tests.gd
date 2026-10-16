@@ -20,7 +20,7 @@ func run(p: EditorPlugin) -> void:
 		await tree.process_frame
 	while EditorInterface.get_resource_filesystem().is_scanning():
 		await tree.process_frame
-	print("\n=== GodotPilot paste test (Godot %s) ===" % Engine.get_version_info().string)
+	print("\n=== Dradron paste test (Godot %s) ===" % Engine.get_version_info().string)
 	var dock: Control = plugin.dock
 	dock._new_chat()
 	var has_api := DisplayServer.has_method("clipboard_has_image")

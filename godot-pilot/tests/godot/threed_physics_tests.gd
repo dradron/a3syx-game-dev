@@ -18,7 +18,7 @@ func run(p: EditorPlugin) -> void:
 	var efs := EditorInterface.get_resource_filesystem()
 	while efs.is_scanning():
 		await plugin.get_tree().process_frame
-	print("\n=== GodotPilot 3D/physics tool tests (Godot %s) ===" % Engine.get_version_info().string)
+	print("\n=== Dradron 3D/physics tool tests (Godot %s) ===" % Engine.get_version_info().string)
 	await _test_registry()
 	await _test_meshes()
 	await _test_materials()

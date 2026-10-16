@@ -6,8 +6,8 @@ extends RefCounted
 ## The git tests turn the (temporary) test project into a throwaway repository. Online Asset
 ## Library tests are skipped when the network is unavailable.
 
-const Settings = preload("res://addons/godot_pilot/settings.gd")
-const GitTools = preload("res://addons/godot_pilot/tools/git_tools.gd")
+const Settings = preload("res://addons/dradron/settings.gd")
+const GitTools = preload("res://addons/dradron/tools/git_tools.gd")
 
 var plugin: EditorPlugin
 var passes := 0
@@ -22,7 +22,7 @@ func run(p: EditorPlugin) -> void:
 	var efs := EditorInterface.get_resource_filesystem()
 	while efs.is_scanning():
 		await plugin.get_tree().process_frame
-	print("\n=== GodotPilot git/assets/multiplayer/scaffold tests (Godot %s) ===" % Engine.get_version_info().string)
+	print("\n=== Dradron git/assets/multiplayer/scaffold tests (Godot %s) ===" % Engine.get_version_info().string)
 	await _test_registry()
 	await _test_scaffold()
 	await _test_multiplayer()
@@ -149,8 +149,8 @@ func _test_scaffold() -> void:
 	check(not bad_name.ok, "invalid player name refused")
 	var bad_kind: Dictionary = await t("scaffold_player", {"kind": "racing"})
 	check(not bad_kind.ok, "unknown kind refused")
-	var bad_path: Dictionary = await t("scaffold_player", {"kind": "top_down_2d", "path": "res://addons/godot_pilot/x"})
-	check(not bad_path.ok, "writing into GodotPilot's folder refused")
+	var bad_path: Dictionary = await t("scaffold_player", {"kind": "top_down_2d", "path": "res://addons/dradron/x"})
+	check(not bad_path.ok, "writing into Dradron's folder refused")
 
 	# Run the platformer level: no errors, and the player lands on the ground.
 	ok(await t("open_scene", {"path": plat_level}), "open platformer level")
@@ -430,9 +430,9 @@ func _test_assets() -> void:
 	_make_zip(zip_path, {"x/addons/evil/../../../evil.gd": "bad"})
 	var evil: Dictionary = await group.install_zip(zip_path, true, false)
 	check(not evil.ok and "Unsafe" in evil.error, "paths with .. refused", evil.get("error"))
-	_make_zip(zip_path, {"x/addons/godot_pilot/plugin.gd": "bad"})
+	_make_zip(zip_path, {"x/addons/dradron/plugin.gd": "bad"})
 	var own: Dictionary = await group.install_zip(zip_path, true, false)
-	check(not own.ok and "godot_pilot" in own.error and FileAccess.get_file_as_string("res://addons/godot_pilot/plugin.gd") != "bad", "GodotPilot's own folder protected", own.get("error"))
+	check(not own.ok and "dradron" in own.error and FileAccess.get_file_as_string("res://addons/dradron/plugin.gd") != "bad", "Dradron's own folder protected", own.get("error"))
 	_make_zip(zip_path, {"proj/project.godot": "x", "proj/main.gd": "extends Node"})
 	var noaddon: Dictionary = await group.install_zip(zip_path, true, false)
 	check(not noaddon.ok and "addons/" in noaddon.error, "archive without addons/ refused")
@@ -575,7 +575,7 @@ func _test_git() -> void:
 	var off: Dictionary = await t("git_pull")
 	check(not off.ok and "Allow git push" in off.error, "pull needs the push opt-in")
 	Settings.set_value("git/allow_push", true)
-	var base := OS.get_cache_dir().path_join("godot_pilot/pull_test_%d" % Time.get_ticks_usec())
+	var base := OS.get_cache_dir().path_join("dradron/pull_test_%d" % Time.get_ticks_usec())
 	DirAccess.make_dir_recursive_absolute(base)
 	var bare := base.path_join("remote.git")
 	var clone := base.path_join("clone")

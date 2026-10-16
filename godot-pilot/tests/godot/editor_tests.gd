@@ -1,8 +1,8 @@
 @tool
 extends RefCounted
-## In-editor integration tests for the GodotPilot tools. Run with:
+## In-editor integration tests for the Dradron tools. Run with:
 ##   node scripts/godot-test.mjs editor_tests.gd
-## The plugin loads this via --godot-pilot-test and calls run(plugin).
+## The plugin loads this via --dradron-test and calls run(plugin).
 
 var plugin: EditorPlugin
 var passes := 0
@@ -16,7 +16,7 @@ func run(p: EditorPlugin) -> void:
 	var efs := EditorInterface.get_resource_filesystem()
 	while efs.is_scanning():
 		await plugin.get_tree().process_frame
-	print("\n=== GodotPilot editor tests (Godot %s) ===" % Engine.get_version_info().string)
+	print("\n=== Dradron editor tests (Godot %s) ===" % Engine.get_version_info().string)
 	await _test_registry()
 	await _test_paths()
 	await _test_project_and_docs()
@@ -95,7 +95,7 @@ func _test_paths() -> void:
 		check(not r.ok, "read rejected: " + p, r.get("error"))
 	var r2: Dictionary = await t("write_file", {"path": "res://.godot/evil.cfg", "content": "x"})
 	check(not r2.ok, "write into .godot rejected")
-	var r3: Dictionary = await t("write_file", {"path": "res://addons/godot_pilot/plugin.gd", "content": "x"})
+	var r3: Dictionary = await t("write_file", {"path": "res://addons/dradron/plugin.gd", "content": "x"})
 	check(not r3.ok, "write into the addon rejected")
 	var r4: Dictionary = await t("write_file", {"path": "res://evil.exe", "content": "x"})
 	check(not r4.ok, "binary extension rejected")
@@ -105,8 +105,8 @@ func _test_project_and_docs() -> void:
 	print("\n-- project info and docs")
 	var info: Dictionary = await t("get_project_info")
 	if ok(info, "get_project_info"):
-		check(info.result.name == "GodotPilot Demo", "project name", info.result.name)
-		check(info.result.autoloads.has("GodotPilotRuntime"), "autoloads listed")
+		check(info.result.name == "Dradron Demo", "project name", info.result.name)
+		check(info.result.autoloads.has("DradronRuntime"), "autoloads listed")
 		check(str(info.result.godot_version).begins_with("4."), "godot version")
 	var docs: Dictionary = await t("get_class_docs", {"class_name": "CharacterBody2D"})
 	if ok(docs, "get_class_docs CharacterBody2D"):
@@ -302,9 +302,9 @@ func _test_files() -> void:
 	check(gi.ok and gi.result.content.contains(".godot/"), "read_file works on .gitignore", gi.get("error"))
 	var listed: Dictionary = await t("list_files", {"recursive": false})
 	check(listed.ok and "res://.gitignore" in listed.result.files, "list_files shows dotfiles", listed.get("result"))
-	var app: Dictionary = await t("edit_file", {"path": "res://.gitignore", "append": "addons/godot_pilot/"})
+	var app: Dictionary = await t("edit_file", {"path": "res://.gitignore", "append": "addons/dradron/"})
 	ok(app, "edit_file append to .gitignore")
-	check(FileAccess.get_file_as_string("res://.gitignore") == "# Godot\n.godot/\naddons/godot_pilot/\n", "appended on its own line", FileAccess.get_file_as_string("res://.gitignore"))
+	check(FileAccess.get_file_as_string("res://.gitignore") == "# Godot\n.godot/\naddons/dradron/\n", "appended on its own line", FileAccess.get_file_as_string("res://.gitignore"))
 	global_history().undo()
 	check(FileAccess.get_file_as_string("res://.gitignore") == "# Godot\n.godot/\n", "undo removes the appended line")
 	var rep: Dictionary = await t("edit_file", {"path": "res://.gitignore", "old_text": ".godot/", "new_text": ".godot/\n*.tmp"})
@@ -397,7 +397,7 @@ func _test_git() -> void:
 	check(not no_repo.ok and "not inside a git repository" in no_repo.error, "no repo: clear error", no_repo.get("error"))
 	var out: Array = []
 	OS.execute("git", ["-C", root, "init", "-q", "-b", "main"], out, true)
-	OS.execute("git", ["-C", root, "config", "user.name", "GodotPilot Test"], out, true)
+	OS.execute("git", ["-C", root, "config", "user.name", "Dradron Test"], out, true)
 	OS.execute("git", ["-C", root, "config", "user.email", "test@example.com"], out, true)
 	FileAccess.open("res://.gitignore", FileAccess.WRITE).store_string(".godot/\n")
 	var st: Dictionary = await t("git_status")
@@ -422,10 +422,10 @@ func _test_git() -> void:
 	check(glog.ok and glog.result.commits.size() == 2 and glog.result.commits[0].contains("Commit the rest"), "git_log", glog.get("result"))
 	var bad: Dictionary = await t("git_commit", {"message": "x", "paths": ["res://../outside"]})
 	check(not bad.ok, "paths outside the project refused")
-	var Settings = load("res://addons/godot_pilot/settings.gd")
+	var Settings = load("res://addons/dradron/settings.gd")
 	var off: Dictionary = await t("git_push")
 	check(not off.ok and "turned off" in off.error, "push is off by default", off.get("error"))
-	var remote_dir := OS.get_cache_dir().path_join("godot_pilot_test_remote_%d.git" % Time.get_ticks_usec())
+	var remote_dir := OS.get_cache_dir().path_join("dradron_test_remote_%d.git" % Time.get_ticks_usec())
 	OS.execute("git", ["init", "-q", "--bare", remote_dir], out, true)
 	OS.execute("git", ["-C", root, "remote", "add", "origin", remote_dir], out, true)
 	Settings.set_value("git/allow_push", true)
@@ -439,8 +439,8 @@ func _test_git() -> void:
 
 func _test_web() -> void:
 	print("\n-- web")
-	var Settings = load("res://addons/godot_pilot/settings.gd")
-	var web = load("res://addons/godot_pilot/tools/web_tools.gd")
+	var Settings = load("res://addons/dradron/settings.gd")
+	var web = load("res://addons/dradron/tools/web_tools.gd")
 	var txt: String = web.html_to_text("<html><head><title>T</title><style>x{}</style></head><body><h1>Hi</h1><p>a &amp; b<br>c</p><script>evil()</script><ul><li>one</li></ul></body></html>")
 	check(txt.contains("Hi") and txt.contains("a & b\nc") and txt.contains("- one") and not txt.contains("evil"), "HTML turned into readable text", txt)
 	var local: Dictionary = await t("fetch_url", {"url": "http://127.0.0.1:6550/"})
@@ -461,7 +461,7 @@ func _test_approval() -> void:
 	ex.approval_handler = func(info: Dictionary) -> String:
 		asked.append(info.name)
 		return "reject"
-	var Settings = load("res://addons/godot_pilot/settings.gd")
+	var Settings = load("res://addons/dradron/settings.gd")
 	var old_auto: Variant = Settings.get_value("auto_approve")
 	Settings.set_value("auto_approve", false)
 	var r: Dictionary = await ex.execute("add_node", {"type": "Node2D"}, "chat")
