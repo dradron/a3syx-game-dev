@@ -363,6 +363,13 @@ func _build_ui() -> void:
 	_usage_label.visible = false
 	_usage_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	bar.add_child(_usage_label)
+	# Voice input through Windows voice typing (Win+H): speech lands in the input box.
+	if OS.get_name() == "Windows":
+		_mic_btn = IconButton.new("mic")
+		_mic_btn.custom_minimum_size = Vector2(24, 24) * _scale
+		_mic_btn.tooltip_text = "Voice typing: speak and your words appear in the box (Windows voice typing, Win+H)"
+		_mic_btn.pressed.connect(_start_voice_typing)
+		bar.add_child(_mic_btn)
 	_auto_approve = Button.new()
 	_auto_approve.text = "Auto"
 	_auto_approve.toggle_mode = true
@@ -409,6 +416,33 @@ func _update_send_button() -> void:
 func _update_placeholder() -> void:
 	var has_history: bool = agent != null and not agent.history.is_empty()
 	_prompt.placeholder_text = "Reply or ask a follow-up…" if has_history else "What are we building today?"
+
+
+var _mic_btn: Button = null
+
+## Presses Win+H for the user: a hidden PowerShell call to user32 keybd_event. Kept as a
+## script file so no command-line quoting is involved.
+const VOICE_TYPING_PS1 := """Add-Type -Namespace GodotPilot -Name Keys -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, System.UIntPtr extra);'
+[GodotPilot.Keys]::keybd_event(0x5B, 0, 0, [UIntPtr]::Zero)
+[GodotPilot.Keys]::keybd_event(0x48, 0, 0, [UIntPtr]::Zero)
+[GodotPilot.Keys]::keybd_event(0x48, 0, 2, [UIntPtr]::Zero)
+[GodotPilot.Keys]::keybd_event(0x5B, 0, 2, [UIntPtr]::Zero)
+"""
+
+
+## Puts the cursor in the input box and opens Windows voice typing there.
+func _start_voice_typing() -> void:
+	_prompt.grab_focus()
+	_prompt.set_caret_column(_prompt.get_line(_prompt.get_caret_line()).length())
+	var path := OS.get_cache_dir().path_join("godot_pilot/voice_typing.ps1")
+	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+	if FileAccess.get_file_as_string(path) != VOICE_TYPING_PS1:
+		var f := FileAccess.open(path, FileAccess.WRITE)
+		if f == null:
+			return
+		f.store_string(VOICE_TYPING_PS1)
+		f.close()
+	OS.create_process("powershell.exe", PackedStringArray(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", path.replace("/", "\\")]), false)
 
 
 ## Default input height (unscaled px); the user can drag the grip to change it.

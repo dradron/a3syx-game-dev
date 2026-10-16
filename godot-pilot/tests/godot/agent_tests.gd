@@ -333,6 +333,8 @@ func _test_dock_flow() -> void:
 	var card: Variant = await _wait_for_awaiting_card(dock)
 	check(card != null, "approval card shown for a write tool")
 	check(dock._send_btn.running and dock._send_btn.tooltip_text == "Stop", "send button turns into Stop while the agent works")
+	if OS.get_name() == "Windows":
+		check(dock._mic_btn != null and dock._mic_btn.tooltip_text.contains("Win+H"), "mic button for Windows voice typing")
 	if card != null:
 		check(card.header.text.contains("Sprite2D") and card.header.tooltip_text.contains("add_node"), "card says what it does in plain words", card.header.text)
 		card.resolve("approve")
