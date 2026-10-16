@@ -50,6 +50,9 @@ const TOOL_GROUPS := [
 	preload("tools/asset_library_tools.gd"),
 	preload("tools/multiplayer_tools.gd"),
 	preload("tools/scaffold_tools.gd"),
+	preload("tools/theme_tools.gd"),
+	preload("tools/localization_tools.gd"),
+	preload("tools/placeholder_art_tools.gd"),
 	preload("tools/meta_tools.gd"),
 ]
 
