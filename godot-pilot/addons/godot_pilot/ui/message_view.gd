@@ -356,6 +356,9 @@ class UserBubble:
 				_plain = "x".repeat(20)  # keep the bubble wide enough for the pictures
 		_label = Widgets.rich(Markdown.to_bbcode(text), scale)
 		_label.size_flags_horizontal = Control.SIZE_FILL
+		# The label's height includes the line spacing below its last line; take it off the
+		# bubble's bottom padding so the text sits in the middle.
+		sb.content_margin_bottom = maxf(2.0 * scale, sb.content_margin_bottom - _label.get_theme_constant("line_separation"))
 		_label.visible = text != ""
 		col.add_child(_label)
 		if not attachments.is_empty():
@@ -413,6 +416,7 @@ class UserBubble:
 		var full := float(_label.get_content_height())
 		var long := full > limit + line * 0.5
 		_toggle.visible = long
+		_toggle.get_parent().visible = long  # an empty row would still add spacing below the text
 		_toggle.expanded = not _collapsed
 		_toggle.tooltip_text = "Show less" if not _collapsed else "Show more"
 		var clamped := long and _collapsed
