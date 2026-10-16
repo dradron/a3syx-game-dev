@@ -91,25 +91,17 @@ func open() -> void:
 # ---------------------------------------------------------------- layout
 
 func _build() -> void:
-	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.custom_minimum_size = Vector2(560, 600) * _scale
-	add_child(scroll)
-	var root := VBoxContainer.new()
-	root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.add_child(root)
+	# Tabs: one page per group of settings.
+	_tabs = TabContainer.new()
+	_tabs.custom_minimum_size = Vector2(560, 560) * _scale
+	add_child(_tabs)
+	var root := _page("Model")
+	var chat_root := _page("Chat")
+	var perm_root := _page("Permissions")
+	var tools_root := _page("Tools")
+	var mcp_root := _page("MCP")
+	var updates_root := _page("Updates")
 
-	var ugrid := _section(root, "Updates")
-	var update_row := HBoxContainer.new()
-	_version_label = Label.new()
-	_version_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	update_row.add_child(_version_label)
-	var update_btn := Button.new()
-	update_btn.text = "Install update…"
-	update_btn.tooltip_text = "Pick a GodotPilot zip. GodotPilot switches itself off, replaces its files and switches back on, so you don't need to delete the addon or restart the editor."
-	update_btn.pressed.connect(_pick_update)
-	update_row.add_child(update_btn)
-	_row(ugrid, "GodotPilot", update_row)
 	var grid := _section(root, "Model provider")
 	_provider = OptionButton.new()
 	for p in Settings.PROVIDERS:
@@ -175,27 +167,28 @@ func _build() -> void:
 	_fallback.text = "Retry declined requests on Anthropic's fallback model"
 	_anthropic_rows.append_array(_row(grid, "Refusal fallback", _fallback))
 
-	grid = _section(root, "Appearance")
+	grid = _section(chat_root, "Appearance")
 	_font_size = _spin(10, 24, 1)
 	_font_size.suffix = "px"
 	_font_size.tooltip_text = "Size of the chat text, tool rows, code and the input box (default 14)."
 	_row(grid, "Chat text size", _font_size)
 
-	grid = _section(root, "Agent")
+	var perm_grid := _section(perm_root, "Permissions")
+	grid = _section(chat_root, "Replies")
 	_allow_all = CheckBox.new()
 	_allow_all.text = "Allow everything: no confirmations, web access and git push on"
 	_allow_all.tooltip_text = "Turns on Auto-approve (terminal commands included), Web access and Allow git push, and lets MCP clients act without asking.\nTurn it off to go back to the defaults (asks before changes, no push)."
 	_allow_all.toggled.connect(_on_allow_all_toggled)
-	_row(grid, "All permissions", _allow_all)
+	_row(perm_grid, "All permissions", _allow_all)
 	_auto_approve = CheckBox.new()
 	_auto_approve.text = "Run write tools without asking"
 	_auto_approve.toggled.connect(func(_on: bool) -> void: _sync_allow_all())
-	_row(grid, "Auto-approve", _auto_approve)
+	_row(perm_grid, "Auto-approve", _auto_approve)
 	_auto_dangerous = CheckBox.new()
 	_auto_dangerous.text = "Also run terminal commands and editor scripts without asking"
 	_auto_dangerous.tooltip_text = "run_shell_command and run_gdscript can do anything your user account can, so they ask first even with Auto-approve on, unless this is checked."
 	_auto_dangerous.toggled.connect(func(_on: bool) -> void: _sync_allow_all())
-	_row(grid, "Commands", _auto_dangerous)
+	_row(perm_grid, "Commands", _auto_dangerous)
 	_style = OptionButton.new()
 	_style.add_item("Concise: short, straight to the point")
 	_style.add_item("Detailed: explains steps and changes")
@@ -207,11 +200,11 @@ func _build() -> void:
 	_row(grid, "Editor state", _editor_context)
 	_web = CheckBox.new()
 	_web.text = "Let GodotPilot search the web and read pages"
-	_row(grid, "Web access", _web)
+	_row(perm_grid, "Web access", _web)
 	_web.toggled.connect(func(_on: bool) -> void: _sync_allow_all())
 	_allow_push = CheckBox.new()
 	_allow_push.text = "Let GodotPilot push commits to GitHub (still asks first)"
-	_row(grid, "Allow git push", _allow_push)
+	_row(perm_grid, "Allow git push", _allow_push)
 	_allow_push.toggled.connect(func(_on: bool) -> void: _sync_allow_all())
 	_max_iter = _spin(1, 200, 1)
 	_row(grid, "Max steps per message", _max_iter)
@@ -219,7 +212,7 @@ func _build() -> void:
 	_limit_kb.suffix = "KB"
 	_row(grid, "Tool result limit", _limit_kb)
 
-	grid = _section(root, "Tools")
+	grid = _section(tools_root, "Tool profile")
 	_tool_profile = OptionButton.new()
 	_tool_profile.add_item("Smart: core tools plus the groups this project uses")
 	_tool_profile.add_item("All: offer every tool to the model")
@@ -232,9 +225,9 @@ func _build() -> void:
 	_tool_groups_grid = GridContainer.new()
 	_tool_groups_grid.columns = 2
 	_tool_groups_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	root.add_child(_tool_groups_grid)
+	tools_root.add_child(_tool_groups_grid)
 
-	grid = _section(root, "MCP bridge (external agents)")
+	grid = _section(mcp_root, "MCP bridge (external agents)")
 	_bridge_enabled = CheckBox.new()
 	_bridge_enabled.text = "Accept connections on 127.0.0.1"
 	_row(grid, "Enabled", _bridge_enabled)
@@ -273,19 +266,52 @@ func _build() -> void:
 		var kind: String = spec[1]
 		b.pressed.connect(func() -> void: _copy_config(kind))
 		copy_box.add_child(b)
-	root.add_child(copy_box)
+	mcp_root.add_child(copy_box)
 	_info = Label.new()
 	_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_info.add_theme_color_override("font_color", Color(0.65, 0.72, 0.82))
-	root.add_child(_info)
+	mcp_root.add_child(_info)
 
+	var ugrid := _section(updates_root, "Updates")
+	var update_row := HBoxContainer.new()
+	_version_label = Label.new()
+	_version_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	update_row.add_child(_version_label)
+	var update_btn := Button.new()
+	update_btn.text = "Install update…"
+	update_btn.tooltip_text = "Pick a GodotPilot zip. GodotPilot switches itself off, replaces its files and switches back on, so you don't need to delete the addon or restart the editor."
+	update_btn.pressed.connect(_pick_update)
+	update_row.add_child(update_btn)
+	_row(ugrid, "GodotPilot", update_row)
+
+
+
+var _tabs: TabContainer
+
+
+## A scrollable tab page (the tab shows the page's name). Returns its content column.
+func _page(title: String) -> VBoxContainer:
+	var scroll := ScrollContainer.new()
+	scroll.name = title
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_tabs.add_child(scroll)
+	var margin := MarginContainer.new()
+	margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for side in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
+		margin.add_theme_constant_override(side, int(10 * _scale))
+	scroll.add_child(margin)
+	var col := VBoxContainer.new()
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	margin.add_child(col)
+	return col
 
 
 func _section(root: VBoxContainer, label: String) -> GridContainer:
 	var title_label := Label.new()
 	title_label.text = label
 	title_label.add_theme_font_size_override("font_size", int(15 * _scale))
-	root.add_child(HSeparator.new())
+	if root.get_child_count() > 0:
+		root.add_child(HSeparator.new())
 	root.add_child(title_label)
 	var grid := GridContainer.new()
 	grid.columns = 2
