@@ -36,6 +36,8 @@ const TOOL_GROUPS := [
 	preload("tools/animation_tree_tools.gd"),
 	preload("tools/particles_tools.gd"),
 	preload("tools/audio_tools.gd"),
+	preload("tools/node_extra_tools.gd"),
+	preload("tools/code_tools.gd"),
 	preload("tools/meta_tools.gd"),
 ]
 
