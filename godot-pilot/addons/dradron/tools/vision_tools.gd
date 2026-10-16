@@ -11,7 +11,7 @@ func get_tools() -> Array:
 			"Take a PNG screenshot of the 2D editor viewport, the 3D editor viewport, or the running game. The image is returned to vision-capable models.",
 			{
 				"target": s_enum("What to capture (default \"auto\": the running game if any, else the editor viewport for the edited scene).", ["auto", "2d", "3d", "game"]),
-				"max_size": s_int("Longest side in pixels; larger captures are scaled down (default 1024)."),
+				"max_size": s_int("Longest side in pixels; larger captures are scaled down (default 768, enough to read most UI; ask for more only for fine detail)."),
 			},
 			[], _capture_viewport),
 	]
@@ -19,7 +19,7 @@ func get_tools() -> Array:
 
 func _capture_viewport(args: Dictionary) -> Dictionary:
 	var target := str(args.get("target", "auto"))
-	var max_size := clampi(int(args.get("max_size", 1024)), 64, 4096)
+	var max_size := clampi(int(args.get("max_size", 768)), 64, 4096)
 	if target == "auto":
 		if EditorInterface.is_playing_scene():
 			target = "game"

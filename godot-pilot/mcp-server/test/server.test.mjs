@@ -76,7 +76,7 @@ test("lists the plugin's tools and forwards calls", async () => {
     assert.deepEqual(names, ["get_open_scene", "add_node", "capture_viewport", "dradron_status"]);
     const add = tools.find((t) => t.name === "add_node");
     assert.deepEqual(add.inputSchema.required, ["type"]);
-    assert.equal(add.annotations.readOnlyHint, false);
+    assert.equal(add.annotations, undefined); // write tools carry no hints (saves tokens)
     assert.equal(tools[0].annotations.readOnlyHint, true);
 
     const r = await client.callTool({ name: "add_node", arguments: { type: "Sprite2D" } });

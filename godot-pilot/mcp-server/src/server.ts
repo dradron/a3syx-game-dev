@@ -49,19 +49,15 @@ export function createServer(bridge: GodotBridge, log: (msg: string) => void = (
       name: t.name,
       description: t.description,
       inputSchema: { type: "object", ...(t.input_schema as object) } as Tool["inputSchema"],
-      annotations: {
-        readOnlyHint: t.kind === "read",
-        destructiveHint: t.kind === "write",
-        idempotentHint: t.kind === "read",
-        openWorldHint: false,
-      },
+      // Only the read-only hint: every annotation is sent with each request and costs tokens.
+      ...(t.kind === "read" ? { annotations: { readOnlyHint: true } } : {}),
     }));
     list.push({
       name: STATUS_TOOL,
       description:
         "Check the connection to the Godot editor and (re)load its tools. Call this if Godot tools are missing or a call failed because Godot was not running.",
       inputSchema: { type: "object", properties: {} },
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true },
     });
     return { tools: list };
   });
@@ -99,15 +95,28 @@ function text(t: string, isError = false): CallToolResult {
   return { content: [{ type: "text", text: t }], isError };
 }
 
-/** Bridge result -> MCP content: the JSON result as text, plus any images. */
+/** Largest text result passed on (bytes); longer ones are cut with a note, as in the dock. */
+const RESULT_LIMIT = 20 * 1024;
+
+function truncate(t: string): string {
+  const bytes = Buffer.from(t, "utf8");
+  if (bytes.length <= RESULT_LIMIT) return t;
+  return (
+    bytes.subarray(0, RESULT_LIMIT).toString("utf8") +
+    `\n\n[Dradron: output truncated - showing ${RESULT_LIMIT / 1024} KB of ${Math.floor(bytes.length / 1024)} KB. Ask for a narrower range or filter.]`
+  );
+}
+
+/** Bridge result -> MCP content: the result as compact JSON text (indentation roughly doubled
+ *  the tokens), capped in size, plus any images. */
 export function toResult(r: ToolResult): CallToolResult {
   const content: CallToolResult["content"] = [];
   if (r.ok) {
-    content.push({ type: "text", text: typeof r.result === "string" ? r.result : JSON.stringify(r.result, null, 2) });
+    content.push({ type: "text", text: truncate(typeof r.result === "string" ? r.result : JSON.stringify(r.result)) });
   } else {
     let msg = `Error: ${r.error || "unknown error"}`;
-    if (r.result !== null && r.result !== undefined) msg += `\n${JSON.stringify(r.result, null, 2)}`;
-    content.push({ type: "text", text: msg });
+    if (r.result !== null && r.result !== undefined) msg += `\n${JSON.stringify(r.result)}`;
+    content.push({ type: "text", text: truncate(msg) });
   }
   for (const img of r.images ?? []) {
     content.push({ type: "image", data: img.data, mimeType: img.mime_type || "image/png" });

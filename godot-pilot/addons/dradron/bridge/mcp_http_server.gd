@@ -17,6 +17,7 @@ signal status_changed(status: String)
 
 const VERSION := "0.2.0"
 const JsonConvert = preload("../tools/json_convert.gd")
+const Settings = preload("../settings.gd")
 const PROTOCOL_VERSIONS := ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 const MAX_REQUEST_BYTES := 16 * 1024 * 1024
 const REQUEST_TIMEOUT_MS := 15000
@@ -229,29 +230,37 @@ static func mcp_tool_list(reg: RefCounted) -> Array:
 			"name": t.name,
 			"description": t.description,
 			"inputSchema": t.input_schema,
-			"annotations": {
-				"readOnlyHint": t.kind == "read",
-				"destructiveHint": t.kind == "write",
-				"idempotentHint": t.kind == "read",
-				"openWorldHint": false,
-			},
 		})
+		# Only the hint that matters (read-only tools); the others are sent with every request
+		# and cost tokens. Without it, MCP clients treat a tool as one that changes things.
+		if t.kind == "read":
+			out[-1]["annotations"] = {"readOnlyHint": true}
 	return out
 
 
+## Tool result -> MCP content. Compact JSON (indentation roughly doubled the tokens of a
+## structured result) and capped like results in the chat (Settings > tool result limit).
 static func to_mcp_result(r: Dictionary) -> Dictionary:
 	var content: Array = []
+	var limit := int(Settings.get_value("tool_result_limit_kb")) * 1024
 	if r.get("ok", false):
 		var res: Variant = r.get("result")
-		content.append({"type": "text", "text": res if typeof(res) == TYPE_STRING else JsonConvert.stringify(res, "  ")})
+		content.append({"type": "text", "text": truncate(res if typeof(res) == TYPE_STRING else JsonConvert.stringify(res), limit)})
 	else:
 		var text := "Error: " + str(r.get("error", "unknown error"))
 		if r.get("result") != null:
-			text += "\n" + JsonConvert.stringify(r.result, "  ")
-		content.append({"type": "text", "text": text})
+			text += "\n" + JsonConvert.stringify(r.result)
+		content.append({"type": "text", "text": truncate(text, limit)})
 	for img in r.get("images", []):
 		content.append({"type": "image", "data": img.data, "mimeType": img.get("mime_type", "image/png")})
 	return {"content": content, "isError": not r.get("ok", false)}
+
+
+static func truncate(text: String, limit_bytes: int) -> String:
+	var bytes := text.to_utf8_buffer()
+	if limit_bytes <= 0 or bytes.size() <= limit_bytes:
+		return text
+	return bytes.slice(0, limit_bytes).get_string_from_utf8() + "\n\n[Dradron: output truncated - showing %d KB of %d KB. Ask for a narrower range or filter.]" % [limit_bytes / 1024, bytes.size() / 1024]
 
 
 static func _ok(id: Variant, result: Variant) -> Dictionary:
