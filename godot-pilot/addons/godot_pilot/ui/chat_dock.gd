@@ -12,6 +12,7 @@ const ModelPicker = preload("model_picker.gd")
 const Icons = preload("icons.gd")
 const Fonts = preload("fonts.gd")
 const PromptRail = preload("prompt_rail.gd")
+const SmoothScroll = preload("smooth_scroll.gd")
 const HistoryPanel = preload("history_panel.gd")
 
 const CHAT_DIR := "user://godot_pilot/chats"
@@ -255,8 +256,12 @@ func _build_ui() -> void:
 	_messages = MessageView.new()
 	_messages.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	pad.add_child(_messages)
+	_smooth_scroll = SmoothScroll.new()
+	_smooth_scroll.setup(_scroll, _scale)
+	add_child(_smooth_scroll)
 	_prompt_rail = PromptRail.new()
 	_prompt_rail.setup(_scroll, _messages, _scale)
+	_prompt_rail.smooth = _smooth_scroll
 	transcript_row.add_child(_prompt_rail)
 	_messages.set_text_size(int(Settings.get_value("ui/font_size")))
 	_scroll.get_v_scroll_bar().changed.connect(_on_scroll_range_changed)
@@ -441,6 +446,7 @@ func _update_placeholder() -> void:
 
 var _mic_btn: Button = null
 var _prompt_rail: Control = null
+var _smooth_scroll: Node = null
 
 ## Presses Win+H for the user: a hidden PowerShell call to user32 keybd_event. Kept as a
 ## script file so no command-line quoting is involved.

@@ -22,6 +22,8 @@ var _current := -1
 var _card: PanelContainer
 var _card_text: Label
 var _tween: Tween
+## Eases rail clicks, mark jumps and wheel turns (smooth_scroll.gd); null = jump directly.
+var smooth: Node = null
 var _dragging := false
 var _drag_offset := 0.0   # where in the band the drag started (px)
 var _band_hot := false
@@ -170,6 +172,17 @@ func _band_rect() -> Rect2:
 	return Rect2(x - 5.0 * s, a, 10.0 * s, maxf(12.0 * s, b - a))
 
 
+## Like _scroll_band_to, but eased.
+func _glide_band_to(y: float) -> void:
+	var track := maxf(1.0, size.y - 2.0 * PAD * s)
+	var frac := clampf((y - PAD * s) / track, 0.0, 1.0)
+	var target := clampf(frac * messages.size.y, 0.0, maxf(0.0, messages.size.y - scroll.size.y))
+	if smooth != null:
+		smooth.scroll_to(target)
+	else:
+		scroll.scroll_vertical = int(target)
+
+
 ## Scrolls so the band's top sits at rail position `y`.
 func _scroll_band_to(y: float) -> void:
 	var track := maxf(1.0, size.y - 2.0 * PAD * s)
@@ -201,17 +214,23 @@ func _gui_input(event: InputEvent) -> void:
 				# Drag the band; a click elsewhere on the rail first centres the band there.
 				var band := _band_rect()
 				if not band.grow(2.0 * s).has_point(event.position):
-					_scroll_band_to(event.position.y - band.size.y * 0.5)
-					band = _band_rect()
-				_dragging = true
-				_drag_offset = event.position.y - band.position.y
+					# Click on the track: glide so the band centres there.
+					_glide_band_to(event.position.y - band.size.y * 0.5)
+				else:
+					if smooth != null:
+						smooth.stop()
+					_dragging = true
+					_drag_offset = event.position.y - band.position.y
 		else:
 			_dragging = false
 		queue_redraw()
 		accept_event()
 	elif event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
-		var step := scroll.size.y * 0.15 * (-1.0 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0)
-		scroll.scroll_vertical = int(clampf(scroll.scroll_vertical + step, 0.0, maxf(0.0, messages.size.y - scroll.size.y)))
+		var step := 90.0 * s * (-1.0 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0)
+		if smooth != null:
+			smooth.scroll_by(step)
+		else:
+			scroll.scroll_vertical = int(clampf(scroll.scroll_vertical + step, 0.0, maxf(0.0, messages.size.y - scroll.size.y)))
 		accept_event()
 
 
@@ -244,6 +263,9 @@ func jump_to(i: int) -> void:
 		return
 	var node: Control = _marks[i].node
 	var target := clampf(node.position.y - 8.0 * s, 0.0, maxf(0.0, messages.size.y - scroll.size.y))
+	if smooth != null:
+		smooth.scroll_to(target)
+		return
 	if _tween != null and _tween.is_valid():
 		_tween.kill()
 	_tween = create_tween()
