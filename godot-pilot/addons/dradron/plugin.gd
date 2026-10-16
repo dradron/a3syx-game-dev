@@ -286,14 +286,6 @@ static func _is_command_line_run() -> bool:
 
 ## Development hook: `godot --editor --path <project> -- --dradron-test=res://tests/x.gd`
 ## loads that script and calls run(plugin). The test script decides when to quit.
-## Windowed test runs take screenshots, so the window must keep drawing, which a minimized one
-## does not. It is moved almost entirely past the bottom-right corner of the screen instead,
-## so it doesn't cover the desktop. Godot only keeps windows on screen at startup.
-func _park_test_window() -> void:
-	var screen := DisplayServer.screen_get_usable_rect(DisplayServer.window_get_current_screen())
-	DisplayServer.window_set_position(screen.end - Vector2i(4, 4))
-
-
 func _maybe_run_self_test() -> void:
 	if Engine.has_meta("dradron_self_test_started"):
 		return  # the plugin was re-enabled during a test run
@@ -306,8 +298,6 @@ func _maybe_run_self_test() -> void:
 				get_tree().quit(2)
 				return
 			Engine.set_meta("dradron_self_test_started", true)
-			if DisplayServer.get_name() != "headless":
-				_park_test_window.call_deferred()
 			_self_test = script.new()
 			_self_test.call_deferred("run", self)
 			return

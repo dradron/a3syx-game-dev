@@ -25,9 +25,6 @@ let keep = false;
 let doImport = true;
 let useMock = false;
 let windowed = false;
-// Windowed runs (screenshots) use a normal-sized window; the plugin's test hook then parks it
-// almost entirely past the screen corner, where it keeps drawing (a minimized window does not).
-const WINDOWED_ARGS = ["--windowed", "--resolution", "1600x900"];
 const e2eScripts = [];
 const tests = [];
 const extra = [];
@@ -114,7 +111,7 @@ if (useMock) {
 for (const t of tests) {
   console.log(`\n== ${t}`);
   const res = t.startsWith("res://") ? t : `res://tests/${path.basename(t)}`;
-  const r = await run([...(windowed ? WINDOWED_ARGS : ["--headless"]), "--editor", "--path", project, "--", `--dradron-test=${res}`, ...extra], 300000);
+  const r = await run([...(windowed ? [] : ["--headless"]), "--editor", "--path", project, "--", `--dradron-test=${res}`, ...extra], 300000);
   // A runtime error inside a test coroutine aborts that test function silently; treat it as a failure.
   const testCrash = /SCRIPT ERROR[^\n]*\n\s*at: [^\n]*res:\/\/tests\//.test(r.out);
   if (testCrash) console.log("[godot-test] a test function crashed (see SCRIPT ERROR above)");
