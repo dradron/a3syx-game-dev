@@ -175,6 +175,33 @@ static func kill_tree(pid: int) -> void:
 		OS.kill(pid)
 
 
+## A command still running after this long gets a watcher for alert boxes (dialog_watcher.ps1).
+const DIALOG_WATCH_AFTER_MS := 1500
+
+
+## Windows only: starts dialog_watcher.ps1 for the process tree of `pid`. Returns its pid or -1.
+func _start_dialog_watcher(pid: int, log_path: String) -> int:
+	if OS.get_name() != "Windows":
+		return -1
+	var ps1 := ProjectSettings.globalize_path(PLUGIN_DIR.path_join("tools/dialog_watcher.ps1"))
+	if not FileAccess.file_exists(ps1):
+		return -1
+	return OS.create_process("powershell.exe", PackedStringArray(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+		"-WindowStyle", "Hidden", "-File", ps1.replace("/", "\\"), "-RootPid", str(pid), "-Log", log_path.replace("/", "\\")]), false)
+
+
+## Ends the watcher and returns what it closed, as lines for the command's output.
+func _collect_dialogs(watcher: Dictionary) -> String:
+	if int(watcher.pid) > 0 and OS.is_process_running(int(watcher.pid)):
+		OS.kill(int(watcher.pid))
+	var out := ""
+	if FileAccess.file_exists(watcher.log):
+		for line in FileAccess.get_file_as_string(watcher.log).replace("\r", "").split("\n", false):
+			out += "\n[Dradron closed an alert box the command showed (it would have waited for a click): %s]" % line.strip_edges()
+		DirAccess.remove_absolute(watcher.log)
+	return out
+
+
 func _wait_process(pid: int, log_path: String, timeout_ms: int) -> Dictionary:
 	if pid <= 0:
 		return {"code": -1, "output": "Could not start the process.", "timed_out": false}
@@ -183,7 +210,11 @@ func _wait_process(pid: int, log_path: String, timeout_ms: int) -> Dictionary:
 	var serial := _stop_serial
 	var timed_out := false
 	var stopped := false
+	var started := Time.get_ticks_msec()
+	var watcher := {"pid": 0, "log": log_path + ".dialogs"}
 	while OS.is_process_running(pid):
+		if watcher.pid == 0 and Time.get_ticks_msec() - started > DIALOG_WATCH_AFTER_MS:
+			watcher.pid = _start_dialog_watcher(pid, watcher.log)
 		if Time.get_ticks_msec() > deadline:
 			kill_tree(pid)
 			timed_out = true
@@ -199,6 +230,7 @@ func _wait_process(pid: int, log_path: String, timeout_ms: int) -> Dictionary:
 	DirAccess.remove_absolute(log_path)
 	if stopped:
 		text += "\n[Stopped by the user before the command finished.]"
+	text += _collect_dialogs(watcher)
 	return {"code": -1 if timed_out or stopped else code, "output": text, "timed_out": timed_out, "stopped": stopped}
 
 

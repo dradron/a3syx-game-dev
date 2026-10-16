@@ -80,10 +80,61 @@ func execute(tool_name: String, arguments: Variant, source: String = SOURCE_CHAT
 		elif decision != DECISION_APPROVE:
 			return _finish(info, ToolBase.fail("The user rejected this %s call." % tool.name))
 	tool_started.emit(info)
+	var dialogs_before := editor_dialogs()
 	var result: Variant = await tool.handler.call(args)
 	if typeof(result) != TYPE_DICTIONARY or not result.has("ok"):
 		result = ToolBase.fail("The tool failed unexpectedly; see the editor Output panel for details.")
+	_attach_new_dialogs(result, dialogs_before)
 	return _finish(info, result)
+
+
+## Editor dialogs (errors, confirmations) on screen right now, Dradron's own windows excluded.
+static func editor_dialogs() -> Array:
+	var out: Array = []
+	var windows: Array = []
+	for id in DisplayServer.get_window_list():
+		var obj := instance_from_id(DisplayServer.window_get_attached_instance_id(id))
+		if obj != null:
+			windows.append(obj)
+	windows.append_array(EditorInterface.get_base_control().get_tree().root.get_embedded_subwindows())
+	for w in windows:
+		if w is AcceptDialog and (w as Window).visible and not w in out and not _is_own_window(w):
+			out.append(w)
+	return out
+
+
+static func _is_own_window(w: Window) -> bool:
+	var script: Script = w.get_script()
+	return w.has_meta("dradron_ui") or (script != null and script.resource_path.begins_with("res://addons/dradron/"))
+
+
+## Dialogs the editor opened while a tool ran are added to its result, so the model knows
+## about errors or questions it cannot see. They stay open for the user.
+static func _attach_new_dialogs(result: Dictionary, before: Array) -> void:
+	var notes: Array = []
+	for d in editor_dialogs():
+		if d in before:
+			continue
+		var dlg := d as AcceptDialog
+		var text := dlg.dialog_text.strip_edges()
+		if text == "":
+			for l in dlg.find_children("*", "Label", true, false):
+				if (l as Label).is_visible_in_tree() and (l as Label).text.strip_edges() != "":
+					text += (" " if text != "" else "") + (l as Label).text.strip_edges()
+		notes.append(("%s: %s" % [dlg.title, text]).left(600))
+	if notes.is_empty():
+		return
+	var res: Variant = result.get("result")
+	if typeof(res) == TYPE_DICTIONARY:
+		res["editor_dialogs"] = notes
+	elif typeof(res) == TYPE_STRING:
+		result["result"] = str(res) + "\n[The editor showed a dialog: " + " | ".join(notes) + "]"
+	elif res == null:
+		result["result"] = {"editor_dialogs": notes}
+	else:
+		result["result"] = {"result": res, "editor_dialogs": notes}
+	if not result.get("ok", false):
+		result["error"] = str(result.get("error", "")) + " (The editor showed a dialog: " + " | ".join(notes) + ")"
 
 
 func _finish(info: Dictionary, result: Dictionary) -> Dictionary:

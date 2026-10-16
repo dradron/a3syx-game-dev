@@ -520,6 +520,18 @@ func _test_build() -> void:
 	check(not blocked.ok and str(blocked.error).contains("alert box") and Time.get_ticks_msec() - started < 3000, "shell godot -s with a non-SceneTree script is refused at once", blocked.get("error"))
 	var allowed: Dictionary = await t("run_shell_command", {"command": "\"%s\" --headless --path . -s res://t2/tool_script.gd" % OS.get_executable_path(), "timeout_seconds": 60})
 	check(allowed.ok and str(allowed.result.output).contains("pilot-headless 42"), "shell godot -s with a SceneTree script still runs", allowed.get("result"))
+	# Any alert box a command's programs show is read, closed and reported (Windows).
+	if OS.get_name() == "Windows":
+		var t0 := Time.get_ticks_msec()
+		var boxed: Dictionary = await t("run_shell_command", {"command": "powershell -NoProfile -Command \"Add-Type -AssemblyName System.Windows.Forms; [void][System.Windows.Forms.MessageBox]::Show('Disk is full', 'Test alert'); exit 3\"", "timeout_seconds": 60})
+		var boxed_out := str(boxed.get("result", {}).get("output", ""))
+		check(boxed_out.contains("closed an alert box") and boxed_out.contains("Test alert: Disk is full"), "an alert box from a command is captured and closed", boxed.get("result"))
+		check(Time.get_ticks_msec() - t0 < 20000 and int(boxed.get("result", {}).get("exit_code", 0)) == 3, "the command carries on after its alert is closed", Time.get_ticks_msec() - t0)
+	# Dialogs the editor opens during a tool call are added to that tool's result.
+	var popped: Dictionary = await t("run_gdscript", {"code": "var d := AcceptDialog.new()\nd.name = \"DlgTest\"\nd.title = \"Import failed\"\nd.dialog_text = \"Could not import res://missing.png\"\neditor.get_base_control().add_child(d)\nd.popup_centered()\nreturn 1"})
+	check(str(popped.get("result")).contains("Import failed: Could not import res://missing.png"), "an editor dialog opened during a tool is reported", popped.get("result"))
+	for d in EditorInterface.get_base_control().find_children("DlgTest", "AcceptDialog", false, false):
+		d.queue_free()
 	var sh: Dictionary = await t("run_shell_command", {"command": "echo pilot-shell"})
 	check(sh.ok and str(sh.result.output).contains("pilot-shell") and sh.result.exit_code == 0, "run_shell_command", sh.get("result"))
 	var sh_fail: Dictionary = await t("run_shell_command", {"command": "exit 3"})
