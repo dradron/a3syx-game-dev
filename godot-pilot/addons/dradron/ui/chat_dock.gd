@@ -904,26 +904,45 @@ func _on_os_files_dropped(files: PackedStringArray) -> void:
 		_add_image_file(f)
 
 
+## An attached image: a rounded thumbnail with a small round remove badge on its corner.
 func _image_thumb(entry: Dictionary, index: int) -> Control:
-	var box := VBoxContainer.new()
+	var thumb_size := Vector2(56, 42) * _scale
+	var badge := 18.0 * _scale
+	var holder := Control.new()
+	holder.custom_minimum_size = thumb_size + Vector2(badge * 0.4, badge * 0.4)
+	var frame := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0, 0, 0, 0.25)
+	sb.border_color = Color(1, 1, 1, 0.16)
+	sb.set_border_width_all(maxi(1, int(_scale)))
+	sb.set_corner_radius_all(int(6 * _scale))
+	frame.add_theme_stylebox_override("panel", sb)
+	frame.clip_children = CanvasItem.CLIP_CHILDREN_AND_DRAW  # rounded corners for the picture too
+	frame.position = Vector2(0, badge * 0.4)
+	frame.size = thumb_size
+	frame.tooltip_text = str(entry.label)
+	holder.add_child(frame)
 	var thumb := TextureRect.new()
 	thumb.texture = entry.texture
 	thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	thumb.custom_minimum_size = Vector2(56, 42) * _scale
-	thumb.tooltip_text = str(entry.label)
-	box.add_child(thumb)
-	var remove := Button.new()
-	remove.text = "✕"
-	remove.flat = true
+	thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	thumb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	frame.add_child(thumb)
+	var remove := RemoveBadge.new()
+	remove.s = _scale
+	remove.size = Vector2(badge, badge)
+	remove.position = Vector2(thumb_size.x - badge * 0.6, 0)
 	remove.tooltip_text = "Remove " + str(entry.label)
-	remove.add_theme_font_size_override("font_size", int(10 * _scale))
-	remove.pressed.connect(func() -> void:
+	remove.pressed.connect(_remove_image.bind(index))
+	holder.add_child(remove)
+	return holder
+
+
+func _remove_image(index: int) -> void:
+	if index < _images.size():
 		_images.remove_at(index)
-		_refresh_attach_row()
-		_update_send_button())
-	box.add_child(remove)
-	return box
+	_refresh_attach_row()
+	_update_send_button()
 
 
 static func _texture_from_base64(data: String) -> Texture2D:
@@ -1085,6 +1104,33 @@ class VoiceWave:
 			var h := maxf(2.0 * s, v * size.y * 0.9)
 			var x := roundf(i * step)
 			draw_rect(Rect2(x, roundf(mid - h * 0.5), w, roundf(h)), Color(1, 1, 1, 0.55 if v > 0.02 else 0.3))
+
+
+## Small round "x" on the corner of an attachment.
+class RemoveBadge:
+	extends Button
+	var s := 1.0
+
+	func _init() -> void:
+		flat = true
+		focus_mode = Control.FOCUS_NONE
+		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		for state in ["normal", "hover", "pressed", "disabled", "focus", "hover_pressed"]:
+			add_theme_stylebox_override(state, StyleBoxEmpty.new())
+		mouse_entered.connect(queue_redraw)
+		mouse_exited.connect(queue_redraw)
+
+	func _draw() -> void:
+		var c := size * 0.5
+		var r := minf(size.x, size.y) * 0.5
+		var hover := is_hovered()
+		draw_circle(c, r, Color(0.13, 0.135, 0.15))
+		draw_circle(c, r - maxf(1.0, s), Color(0.3, 0.31, 0.34) if hover else Color(0.22, 0.23, 0.25))
+		var a := r * 0.36
+		var ink := Color(1, 1, 1, 0.95 if hover else 0.8)
+		var w := maxf(1.2, 1.4 * s)
+		draw_line(c + Vector2(-a, -a), c + Vector2(a, a), ink, w, true)
+		draw_line(c + Vector2(a, -a), c + Vector2(-a, a), ink, w, true)
 
 
 class SendButton:
