@@ -9,6 +9,7 @@ const MessageView = preload("message_view.gd")
 const SettingsDialog = preload("settings_dialog.gd")
 const ClaudeCodeSession = preload("../agent/claude_code_session.gd")
 const ModelPicker = preload("model_picker.gd")
+const Icons = preload("icons.gd")
 const HistoryPanel = preload("history_panel.gd")
 
 const CHAT_DIR := "user://godot_pilot/chats"
@@ -22,6 +23,8 @@ const CHIPS := [
 	["script", "Open script", "Attach the script open in the Script editor"],
 	["errors", "Errors", "Attach the latest errors from the Output panel and Debugger"],
 ]
+## Material Symbols icon for each context chip in the + menu.
+const CHIP_ICONS := {"scene": "account_tree", "selection": "arrow_selector_tool", "script": "code", "errors": "error"}
 
 var plugin: EditorPlugin
 var agent: RefCounted
@@ -319,13 +322,17 @@ func _build_ui() -> void:
 	for i in CHIPS.size():
 		pm.add_check_item("Attach " + str(CHIPS[i][1]).to_lower(), i)
 		pm.set_item_tooltip(pm.get_item_index(i), CHIPS[i][2])
+		pm.set_item_metadata(pm.get_item_index(i), CHIP_ICONS.get(CHIPS[i][0], ""))
 	pm.add_separator()
 	pm.add_item("Attach image…", PLUS_ATTACH_IMAGE)
+	pm.set_item_metadata(pm.get_item_index(PLUS_ATTACH_IMAGE), "image")
 	pm.set_item_tooltip(pm.get_item_index(PLUS_ATTACH_IMAGE), "Pick PNG / JPG / WebP files. You can also paste with Ctrl+V or drag images onto the chat.")
 	pm.add_item("Attach editor screenshot", PLUS_ATTACH_SCREENSHOT)
+	pm.set_item_metadata(pm.get_item_index(PLUS_ATTACH_SCREENSHOT), "screenshot_monitor")
 	pm.set_item_tooltip(pm.get_item_index(PLUS_ATTACH_SCREENSHOT), "The running game if any, otherwise the 2D/3D editor view")
 	pm.add_separator()
 	pm.add_item("Fix errors", PLUS_FIX_ERRORS)
+	pm.set_item_metadata(pm.get_item_index(PLUS_FIX_ERRORS), "bug_report")
 	pm.set_item_tooltip(pm.get_item_index(PLUS_FIX_ERRORS), "Read the latest errors and ask GodotPilot to fix them")
 	pm.hide_on_checkable_item_selection = false
 	pm.id_pressed.connect(_on_plus_item)
@@ -739,51 +746,14 @@ class TopIcons:
 	static func draw(ci: CanvasItem, kind: String, area: Vector2, hot: bool) -> void:
 		var d := minf(area.x, area.y)
 		var scale := d / 24.0  # buttons are 24 px at editor scale 1
-		# Whole-pixel stroke and centre, so edges fall on pixel boundaries and stay sharp.
-		var w := maxf(1.0, roundf(1.5 * scale))
-		var c := (area * 0.5).floor()
-		if int(w) % 2 == 1:
-			c += Vector2(0.5, 0.5)  # odd widths are sharp when centred on a pixel's middle
 		if hot:
 			if Engine.get_version_info().hex >= 0x040400:
 				ci.call("draw_circle", area * 0.5, d * 0.5, Color(1, 1, 1, 0.1), true, -1.0, true)
 			else:
 				ci.draw_circle(area * 0.5, d * 0.5, Color(1, 1, 1, 0.1))
-		var ink := Color(1, 1, 1, 0.92 if hot else 0.72)
-		var g := roundf(15.0 * scale)  # glyph size
-		match kind:
-			"plus":
-				# Solid rectangles: perfectly crisp horizontal and vertical strokes.
-				var arm := roundf(g * 0.5)
-				var o := (area * 0.5).floor() - Vector2(floorf(w * 0.5), floorf(w * 0.5))
-				ci.draw_rect(Rect2(o.x - arm + floorf(w * 0.5), o.y, arm * 2.0, w), ink)
-				ci.draw_rect(Rect2(o.x, o.y - arm + floorf(w * 0.5), w, arm * 2.0), ink)
-			"history":
-				# A clock face whose rim is an arrow turning back (counter-clockwise).
-				var r := roundf(g * 0.47)
-				var a0 := -PI * 0.8
-				ci.draw_arc(c, r, a0, a0 + TAU * 0.8, 48, ink, w, true)
-				var p := c + Vector2(cos(a0), sin(a0)) * r
-				var back := Vector2(-sin(a0), cos(a0))  # along the rim, away from the tip
-				var radial := Vector2(cos(a0), sin(a0))
-				var h := roundf(g * 0.2)
-				ci.draw_polyline(PackedVector2Array([p + back * h + radial * h, p, p + back * h - radial * h]), ink, w, true)
-				# Hands: straight up, then down-right; the vertical one snapped to the pixel grid.
-				ci.draw_rect(Rect2(c.x - w * 0.5, c.y - roundf(r * 0.55), w, roundf(r * 0.55) + w * 0.5), ink)
-				ci.draw_line(c, c + Vector2(roundf(r * 0.42), roundf(r * 0.3)), ink, w, true)
-			"gear":
-				var teeth := 8
-				var r_out := roundf(g * 0.5)
-				var r_in := roundf(g * 0.37)
-				var pts := PackedVector2Array()
-				for i in teeth * 4:
-					# Each tooth: two points on the outer radius, two on the inner one.
-					var a := TAU * float(i) / float(teeth * 4) - PI / 2.0
-					var r := r_out if (i % 4) in [0, 1] else r_in
-					pts.append(c + Vector2(cos(a), sin(a)) * r)
-				pts.append(pts[0])
-				ci.draw_polyline(pts, ink, w, true)
-				ci.draw_arc(c, roundf(g * 0.16), 0.0, TAU, 24, ink, w, true)
+		var ink := Color(1, 1, 1, 0.95 if hot else 0.78)
+		var icon: String = {"plus": "add", "history": "history", "gear": "settings"}.get(kind, kind)
+		Icons.draw(ci, icon, area * 0.5, int(roundf(20.0 * scale)), ink)
 
 
 	static func flat_styles(b: BaseButton) -> void:
@@ -853,6 +823,7 @@ class PlusButton:
 				"disabled": _menu.is_item_disabled(i) or _menu.is_item_separator(i),
 				"checked": _menu.is_item_checkable(i) and _menu.is_item_checked(i),
 				"tooltip": _menu.get_item_tooltip(i),
+				"icon": str(_menu.get_item_metadata(i)) if _menu.get_item_metadata(i) != null else "",
 			})
 		var s := EditorInterface.get_editor_scale()
 		_popover = ModelPicker.Popover.new()
@@ -882,11 +853,8 @@ class PlusButton:
 		var c := size * 0.5
 		if is_hovered() or _popover != null:
 			draw_circle(c, d * 0.5, Color(1, 1, 1, 0.1))
-		var arm := d * 0.22
-		var w := maxf(1.5, d * 0.07)
-		var ink := Color(1, 1, 1, 0.85 if is_hovered() else 0.65)
-		draw_line(c - Vector2(arm, 0), c + Vector2(arm, 0), ink, w, true)
-		draw_line(c - Vector2(0, arm), c + Vector2(0, arm), ink, w, true)
+		var ink := Color(1, 1, 1, 0.95 if is_hovered() else 0.75)
+		Icons.draw(self, "add", c, int(roundf(d * 0.75)), ink)
 
 
 ## Round send button drawn by hand so it stays a perfect circle at any editor scale:
@@ -920,21 +888,7 @@ class SendButton:
 			call("draw_circle", c, r, fill, true, -1.0, true)
 		else:
 			draw_circle(c, r, fill)
-		var w := maxf(1.5, d * 0.065)
-		if running:
-			var half := d * 0.13
-			var sq := StyleBoxFlat.new()
-			sq.bg_color = ink
-			sq.set_corner_radius_all(int(maxf(1.0, d * 0.05)))
-			sq.anti_aliasing = true
-			draw_style_box(sq, Rect2(c - Vector2(half, half), Vector2(half, half) * 2.0))
-			return
-		# Thin right arrow: a shaft and an open chevron.
-		var tail := c + Vector2(-d * 0.22, 0)
-		var tip := c + Vector2(d * 0.22, 0)
-		var wing := d * 0.17
-		draw_line(tail, tip, ink, w, true)
-		draw_polyline(PackedVector2Array([tip + Vector2(-wing, -wing), tip, tip + Vector2(-wing, wing)]), ink, w, true)
+		Icons.draw(self, "stop" if running else "arrow_forward", c, int(roundf(d * 0.68)), ink)
 
 
 ## Grip at the top of the input box (six dots); drag up or down to resize the input.

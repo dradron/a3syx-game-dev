@@ -10,6 +10,7 @@ signal chosen(path: String)
 signal delete_requested(path: String)
 signal dismissed()
 
+const Icons = preload("icons.gd")
 const BG := Color(0.13, 0.14, 0.17)
 const BORDER := Color(1, 1, 1, 0.14)
 const HOVER := Color(1, 1, 1, 0.07)
@@ -60,6 +61,7 @@ func setup(p_anchor: Control, entries: Array, scale: float) -> void:
 
 	_search = LineEdit.new()
 	_search.placeholder_text = "Search chats"
+	_search.right_icon = Icons.get_icon("search", int(roundf(16.0 * scale)))
 	_search.clear_button_enabled = true
 	_search.add_theme_font_size_override("font_size", int(12 * s))
 	var field := StyleBoxFlat.new()
@@ -181,7 +183,8 @@ func _row(e: Dictionary, now: int) -> Control:
 	when.add_theme_color_override("font_color", MUTED)
 	line.add_child(when)
 	var del := Button.new()
-	del.text = "✕"
+	del.text = ""
+	del.icon = Icons.get_icon("delete", int(roundf(16.0 * s)))
 	del.flat = true
 	del.focus_mode = Control.FOCUS_NONE
 	del.tooltip_text = "Delete this chat"
@@ -194,7 +197,7 @@ func _row(e: Dictionary, now: int) -> Control:
 	var on_exit := func() -> void:
 		if not row.get_global_rect().has_point(row.get_global_mouse_position()):
 			del.modulate.a = 0.0
-			del.text = "✕"
+			del.text = ""
 			del.add_theme_color_override("font_color", MUTED)
 	row.mouse_entered.connect(func() -> void: del.modulate.a = 1.0)
 	row.mouse_exited.connect(on_exit)

@@ -6,6 +6,8 @@ extends Button
 
 signal item_selected(index: int)
 
+const Icons = preload("icons.gd")
+
 var item_count: int:
 	get:
 		return _items.size()
@@ -170,6 +172,11 @@ class Popover:
 			row.focus_mode = Control.FOCUS_NONE
 			row.disabled = it.disabled
 			row.tooltip_text = str(it.get("tooltip", ""))
+			if str(it.get("icon", "")) != "":
+				row.icon = Icons.get_icon(str(it.icon), int(roundf(18.0 * s)))
+				row.add_theme_constant_override("h_separation", int(8 * s))
+				for state in ["icon_normal_color", "icon_hover_color", "icon_pressed_color", "icon_hover_pressed_color", "icon_focus_color"]:
+					row.add_theme_color_override(state, Color(1, 1, 1, 0.8))
 			var marked: bool = i == selected or bool(it.get("checked", false))
 			row.text = ("✓  " if marked else "     ") + str(it.text)
 			row.add_theme_font_size_override("font_size", int(13 * s))

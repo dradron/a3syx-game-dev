@@ -7,6 +7,7 @@ extends VBoxContainer
 ## - approvals: a slim inline prompt under the tool row
 
 const Markdown = preload("markdown.gd")
+const Icons = preload("icons.gd")
 
 const ARG_PREVIEW_CHARS := 4000
 const RESULT_PREVIEW_CHARS := 6000
@@ -340,20 +341,15 @@ class ChevronButton:
 		flat = true
 		text = ""
 		focus_mode = Control.FOCUS_NONE
-		custom_minimum_size = Vector2(20, 14) * scale
+		custom_minimum_size = Vector2(22, 18) * scale
 		for state in ["normal", "hover", "pressed", "disabled", "focus", "hover_pressed"]:
 			add_theme_stylebox_override(state, StyleBoxEmpty.new())
 		mouse_entered.connect(queue_redraw)
 		mouse_exited.connect(queue_redraw)
 
 	func _draw() -> void:
-		# A 45° chevron on whole pixels: diagonals at exactly 45° stay crisp when smoothed.
-		var w := maxf(1.5, roundf(1.75 * s))
-		var hw := roundf(4.0 * s)
-		var hh := hw * 0.5 * (-1.0 if expanded else 1.0)
-		var c := (size * 0.5).floor() + Vector2(0.5, 0.5)
-		var ink := Color(1, 1, 1, 0.92 if is_hovered() else 0.6)
-		draw_polyline(PackedVector2Array([c + Vector2(-hw, -hh), c + Vector2(0, hh), c + Vector2(hw, -hh)]), ink, w, true)
+		var ink := Color(1, 1, 1, 0.95 if is_hovered() else 0.65)
+		Icons.draw(self, "expand_less" if expanded else "expand_more", size * 0.5, int(roundf(20.0 * s)), ink)
 
 
 # ---------------------------------------------------------------- reply
@@ -463,6 +459,9 @@ class CodeBox:
 		head.add_child(_lang_label)
 		_copy = Button.new()
 		_copy.text = "Copy"
+		_copy.icon = Icons.get_icon("content_copy", int(roundf(16.0 * scale)))
+		for state in ["icon_normal_color", "icon_hover_color", "icon_pressed_color", "icon_focus_color"]:
+			_copy.add_theme_color_override(state, MUTED)
 		_copy.flat = true
 		_copy.focus_mode = Control.FOCUS_NONE
 		_copy.tooltip_text = "Copy to clipboard"
@@ -759,7 +758,7 @@ class StatusIcon:
 		line_h = 18.0 * scale
 		center_y = 9.0 * scale
 		# As tall as the first text line, so it lines up with it when the text wraps.
-		custom_minimum_size = Vector2(12, 18) * scale
+		custom_minimum_size = Vector2(16, 18) * scale
 		size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 		mouse_filter = Control.MOUSE_FILTER_STOP
 
@@ -788,28 +787,27 @@ class StatusIcon:
 
 	func _draw() -> void:
 		var c := Vector2(size.x * 0.5, roundf(_icon_center_y()))
-		var r := 5.0 * s
-		var w := maxf(1.5, 1.6 * s)
 		var col: Color = COLORS.get(state, Color.WHITE)
+		var px := int(roundf(16.0 * s))
 		match state:
 			"running":
-				var a := fmod(Time.get_ticks_msec() / 1000.0 * TAU * 1.3, TAU)
-				draw_arc(c, r, 0.0, TAU, 32, Color(col, 0.18), w, true)
-				draw_arc(c, r, a, a + TAU * 0.28, 16, col, w, true)
+				# progress_activity, spinning around its centre.
+				var tex := Icons.get_icon("progress_activity", px)
+				if tex != null:
+					var a := fmod(Time.get_ticks_msec() / 1000.0 * TAU * 1.2, TAU)
+					draw_set_transform(c, a, Vector2.ONE)
+					draw_texture(tex, -tex.get_size() * 0.5, col)
+					draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 			"done":
-				draw_polyline(PackedVector2Array([c + Vector2(-0.6, 0.0) * r, c + Vector2(-0.15, 0.45) * r, c + Vector2(0.65, -0.45) * r]), col, w, true)
+				Icons.draw(self, "check", c, px, col)
 			"failed":
-				var d := 0.5 * r
-				draw_line(c + Vector2(-d, -d), c + Vector2(d, d), col, w, true)
-				draw_line(c + Vector2(-d, d), c + Vector2(d, -d), col, w, true)
+				Icons.draw(self, "close", c, px, col)
 			"awaiting approval":
-				draw_arc(c, r, 0.0, TAU, 32, col, w, true)
-				draw_circle(c, r * 0.4, col)
+				Icons.draw(self, "pending", c, px, col)
 			"rejected":
-				draw_arc(c, r, 0.0, TAU, 32, col, w, true)
-				draw_line(c + Vector2(-0.6, 0.6) * r, c + Vector2(0.6, -0.6) * r, col, w, true)
+				Icons.draw(self, "block", c, px, col)
 			_:
-				draw_arc(c, r * 0.8, 0.0, TAU, 32, Color(col, 0.6), w, true)
+				draw_arc(c, 4.0 * s, 0.0, TAU, 32, Color(col, 0.6), maxf(1.0, s), true)
 
 
 # ---------------------------------------------------------------- plain-language tool lines
