@@ -25,9 +25,9 @@ let keep = false;
 let doImport = true;
 let useMock = false;
 let windowed = false;
-// Windowed runs (screenshots) open far off-screen so they do not cover the desktop; Godot still
-// renders there, unlike a minimized window.
-const WINDOWED_ARGS = ["--position", "-30000,-30000", "--resolution", "1600x900"];
+// Windowed runs (screenshots) use a normal-sized window; the plugin's test hook then parks it
+// almost entirely past the screen corner, where it keeps drawing (a minimized window does not).
+const WINDOWED_ARGS = ["--windowed", "--resolution", "1600x900"];
 const e2eScripts = [];
 const tests = [];
 const extra = [];

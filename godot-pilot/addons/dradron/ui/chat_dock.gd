@@ -13,6 +13,7 @@ const Icons = preload("icons.gd")
 const Fonts = preload("fonts.gd")
 const PromptRail = preload("prompt_rail.gd")
 const SmoothScroll = preload("smooth_scroll.gd")
+const StickyPrompt = preload("sticky_prompt.gd")
 const HistoryPanel = preload("history_panel.gd")
 
 const CHAT_DIR := "user://dradron/chats"
@@ -251,7 +252,14 @@ func _build_ui() -> void:
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	# The prompt rail beside the chat is its scrollbar; the wheel still scrolls the chat.
 	_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
-	transcript_row.add_child(_scroll)
+	# The scroll sits in a plain Control so the pinned prompt can float over its top edge.
+	var scroll_host := Control.new()
+	scroll_host.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll_host.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll_host.clip_contents = true
+	transcript_row.add_child(scroll_host)
+	_scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	scroll_host.add_child(_scroll)
 	var pad := MarginContainer.new()
 	pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	pad.add_theme_constant_override("margin_left", int(4 * _scale))
@@ -269,6 +277,13 @@ func _build_ui() -> void:
 	_prompt_rail.setup(_scroll, _messages, _scale)
 	_prompt_rail.smooth = _smooth_scroll
 	transcript_row.add_child(_prompt_rail)
+	_sticky_prompt = StickyPrompt.new()
+	_sticky_prompt.setup(_scroll, _prompt_rail, _scale)
+	_sticky_prompt.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	_sticky_prompt.offset_left = 4 * _scale
+	_sticky_prompt.offset_right = -4 * _scale
+	_sticky_prompt.offset_top = 4 * _scale
+	scroll_host.add_child(_sticky_prompt)
 	_messages.set_text_size(int(Settings.get_value("ui/font_size")))
 	_scroll.get_v_scroll_bar().changed.connect(_on_scroll_range_changed)
 	_scroll.get_v_scroll_bar().value_changed.connect(_on_scroll_value_changed)
@@ -459,6 +474,7 @@ func _update_placeholder() -> void:
 var _mic_btn: Button = null
 var _prompt_rail: Control = null
 var _smooth_scroll: Node = null
+var _sticky_prompt: PanelContainer = null
 
 ## Presses Win+H for the user: a hidden PowerShell call to user32 keybd_event. Kept as a
 ## script file so no command-line quoting is involved.
