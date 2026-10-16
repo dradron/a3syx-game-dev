@@ -54,6 +54,9 @@ var _spinner: Label
 var _status_meta: Label
 var _tip: Label
 var _attach_row: HFlowContainer
+## Messages typed while the agent works; each is sent when the previous run finishes.
+var _queue: Array[String] = []
+var _queue_box: VBoxContainer
 var _plus_btn: PlusButton
 var _usage_ring: Control
 var _usage_label: Label
@@ -320,6 +323,10 @@ func _build_ui() -> void:
 	grip.dragged.connect(func(dy: float) -> void: _set_prompt_height(_prompt.custom_minimum_size.y - dy))
 	grip.reset.connect(_reset_prompt_height)
 	col.add_child(grip)
+	_queue_box = VBoxContainer.new()
+	_queue_box.add_theme_constant_override("separation", int(2 * _scale))
+	_queue_box.visible = false
+	col.add_child(_queue_box)
 	_attach_row = HFlowContainer.new()
 	_attach_row.visible = false
 	col.add_child(_attach_row)
@@ -435,10 +442,12 @@ var _busy := false
 
 func _update_send_button() -> void:
 	var running: bool = _busy or (agent != null and agent.running)
+	var typed := _prompt.text.strip_edges() != ""
 	var send := _send_btn as SendButton
-	send.running = running
-	send.ready_to_send = _prompt.text.strip_edges() != "" or not _images.is_empty()
-	send.tooltip_text = "Stop" if running else "Send (Enter)"
+	# While a run is going, typed text turns Stop into "queue"; an empty box keeps Stop.
+	send.running = running and not typed
+	send.ready_to_send = typed or not _images.is_empty()
+	send.tooltip_text = ("Queue (Enter): sent when the current task finishes" if typed else "Stop") if running else "Send (Enter)"
 	send.queue_redraw()
 
 
@@ -490,7 +499,7 @@ func _reset_prompt_height() -> void:
 
 
 func _on_send_pressed() -> void:
-	if _busy or agent.running:
+	if (_busy or agent.running) and _prompt.text.strip_edges() == "":
 		_on_stop()
 	else:
 		_send()
@@ -1127,7 +1136,8 @@ func _on_input_gui(event: InputEvent) -> void:
 
 
 func _send(text: String = "", force_context: Array = []) -> void:
-	if agent.running:
+	if _busy or agent.running:
+		_enqueue(text if text != "" else _prompt.text.strip_edges())
 		return
 	if _addon_updated:
 		_messages.add_action_notice("Restart the editor first: Dradron was updated.", "Restart editor", func() -> void: EditorInterface.restart_editor(true), true)
@@ -1360,6 +1370,78 @@ func _on_finished(reason: String) -> void:
 	_set_running(false)
 	_save_chat()
 	_refresh_models()
+	_after_run_queue(reason)
+
+
+# ---------------------------------------------------------------- queued messages
+
+func _enqueue(text: String) -> void:
+	if text == "":
+		return
+	_queue.append(text)
+	_prompt.text = ""
+	_update_send_button()
+	_refresh_queue()
+
+
+## A finished run sends the next queued message. Stop puts the queue back in the input box
+## so nothing typed is lost; after an error or the step limit it waits (Retry / Continue).
+func _after_run_queue(reason: String) -> void:
+	if _queue.is_empty():
+		return
+	if reason == "cancelled":
+		var parts := PackedStringArray(_queue)
+		if _prompt.text.strip_edges() != "":
+			parts.append(_prompt.text.strip_edges())
+		_prompt.text = "\n\n".join(parts)
+		_queue.clear()
+		_refresh_queue()
+		_update_send_button()
+		return
+	if reason in ["done", "refusal"]:
+		var next: String = _queue.pop_front()
+		_refresh_queue()
+		_send.call_deferred(next)
+
+
+func _refresh_queue() -> void:
+	if _queue_box == null:
+		return
+	for c in _queue_box.get_children():
+		c.queue_free()
+	_queue_box.visible = not _queue.is_empty()
+	for i in _queue.size():
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", int(6 * _scale))
+		var tag := Label.new()
+		tag.text = "Queued"
+		tag.add_theme_font_size_override("font_size", int(12 * _scale))
+		tag.add_theme_color_override("font_color", Color(0.85, 0.6, 0.45))
+		row.add_child(tag)
+		var text := Label.new()
+		text.text = _queue[i].replace("\n", " ")
+		text.clip_text = true
+		text.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		text.add_theme_font_size_override("font_size", int(12 * _scale))
+		text.add_theme_color_override("font_color", Color(1, 1, 1, 0.75))
+		text.tooltip_text = _queue[i]
+		row.add_child(text)
+		var remove := Button.new()
+		remove.flat = true
+		remove.text = "×"
+		remove.tooltip_text = "Remove from the queue"
+		remove.focus_mode = Control.FOCUS_NONE
+		remove.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		remove.pressed.connect(_unqueue.bind(i))
+		row.add_child(remove)
+		_queue_box.add_child(row)
+
+
+func _unqueue(index: int) -> void:
+	if index < _queue.size():
+		_queue.remove_at(index)
+	_refresh_queue()
 
 
 func _show_run_summary(run: Dictionary) -> void:
@@ -1452,6 +1534,8 @@ func _new_chat() -> void:
 	_messages.clear_messages()
 	_cards.clear()
 	_bubble = null
+	_queue.clear()
+	_refresh_queue()
 	_chat_id = Time.get_datetime_string_from_system(false, false).replace(":", "-").replace("T", "_") + "_%d" % (randi() % 1000)
 	_chat_title = ""
 	_update_placeholder()

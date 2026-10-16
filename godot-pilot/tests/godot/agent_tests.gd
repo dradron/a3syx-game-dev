@@ -45,6 +45,7 @@ func run(p: EditorPlugin) -> void:
 	await _test_fetch_models()
 	await _test_dock_flow()
 	await _test_dock_stop()
+	await _test_dock_queue()
 	await _test_continue_and_update_guard()
 	await _test_long_message_collapse()
 	await _test_fix_errors_flow()
@@ -608,3 +609,48 @@ func _wait_idle(dock: Control, timeout_ms: int = 15000) -> void:
 	await plugin.get_tree().process_frame
 	while dock.agent.running and Time.get_ticks_msec() < deadline:
 		await plugin.get_tree().process_frame
+
+
+func _test_dock_queue() -> void:
+	print("\n-- dock: queued messages")
+	Settings.set_value("provider", "anthropic")
+	Settings.set_value("auto_approve", true)
+	var dock: Control = plugin.dock
+	dock._new_chat()
+	dock._send("slow please")
+	var until := Time.get_ticks_msec() + 5000
+	while not dock.agent.running and Time.get_ticks_msec() < until:
+		await plugin.get_tree().process_frame
+	dock._prompt.text = "make a sprite"
+	dock._update_send_button()
+	check(not dock._send_btn.running, "typing while busy turns Stop into Queue")
+	dock._send_btn.pressed.emit()
+	check(dock._queue.size() == 1 and dock._prompt.text == "", "sending while busy queues the message", dock._queue)
+	check(dock.agent.running, "the current run keeps going")
+	check(dock._queue_box.visible, "the queue is shown above the input")
+	var sent := false
+	until = Time.get_ticks_msec() + 30000
+	while not sent and Time.get_ticks_msec() < until:
+		await plugin.get_tree().process_frame
+		for m in dock.agent.history:
+			if m.role == "user":
+				for b in m.content:
+					if b.get("type") == "text" and str(b.text) == "make a sprite":
+						sent = true
+	check(sent and dock._queue.is_empty(), "the queued message is sent when the run finishes")
+	await _wait_idle(dock, 30000)
+	# Stop puts queued messages back in the input instead of dropping them.
+	dock._new_chat()
+	dock._send("slow please")
+	until = Time.get_ticks_msec() + 5000
+	while not dock.agent.running and Time.get_ticks_msec() < until:
+		await plugin.get_tree().process_frame
+	dock._send("queued text")
+	dock._send_btn.pressed.emit()  # empty input: Stop
+	await _wait_idle(dock)
+	for i in 5:
+		await plugin.get_tree().process_frame
+	check(dock._prompt.text == "queued text" and dock._queue.is_empty(), "Stop returns queued messages to the input", dock._prompt.text)
+	dock._prompt.text = ""
+	Settings.set_value("auto_approve", false)
+	dock._new_chat()
