@@ -1,4 +1,7 @@
-Material Symbols by Google (https://fonts.google.com/icons), Apache License 2.0 (LICENSE.txt).
+Icons: Material Design Light by Pictogrammers (https://github.com/Templarian/MaterialDesignLight),
+via Iconify (https://icon-sets.iconify.design/mdi-light/). Icons are under the Apache License 2.0
+(see LICENSE.md, the Pictogrammers Free License).
 
-Style used: Outlined, Fill 0, Weight 100, Grade -25, Optical size 20 px.
-Downloaded as SVG; rendered at runtime by ui/icons.gd. The .gdignore keeps Godot from importing them.
+Downloaded as 24 px SVGs and saved under the names GodotPilot uses (e.g. add.svg is mdi-light "plus",
+history.svg is "clock", close.svg is "alert-circle"). Rendered at runtime by ui/icons.gd; the .gdignore
+keeps Godot from importing them.

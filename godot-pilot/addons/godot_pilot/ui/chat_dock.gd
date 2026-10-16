@@ -25,7 +25,7 @@ const CHIPS := [
 	["script", "Open script", "Attach the script open in the Script editor"],
 	["errors", "Errors", "Attach the latest errors from the Output panel and Debugger"],
 ]
-## Material Symbols icon for each context chip in the + menu.
+## Icon for each context chip in the + menu (see ui/icons.gd).
 const CHIP_ICONS := {"scene": "account_tree", "selection": "arrow_selector_tool", "script": "code", "errors": "error"}
 
 var plugin: EditorPlugin
