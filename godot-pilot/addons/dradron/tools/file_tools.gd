@@ -265,14 +265,16 @@ func _refresh_filesystem(args: Dictionary) -> Dictionary:
 	await tree.process_frame
 	while efs.is_scanning() and Time.get_ticks_msec() < deadline:
 		await tree.process_frame
-	var to_import := PackedStringArray()
+	# The scan imports new and changed files itself. Only files it missed (Godot 4.3 can skip
+	# files added in the same second as a previous scan) are imported explicitly: importing
+	# the same textures twice in a row means extra texture reloads in the renderer, which is
+	# where an editor crash was seen (Compatibility renderer, a batch of large textures).
+	var missing := PackedStringArray()
 	for p in paths:
-		if FileAccess.file_exists(p) and needs_import(p):
-			to_import.append(p)
-	if not to_import.is_empty():
-		efs.reimport_files(to_import)
-		for i in 5:
-			await tree.process_frame
+		if FileAccess.file_exists(p) and needs_import(p) and not FileAccess.file_exists(p + ".import"):
+			missing.append(p)
+	if not missing.is_empty():
+		await import_assets(Array(missing))
 	var report: Array = []
 	for p in paths:
 		var entry := {"path": p, "exists": FileAccess.file_exists(p)}
@@ -280,10 +282,19 @@ func _refresh_filesystem(args: Dictionary) -> Dictionary:
 			entry["loadable"] = ResourceLoader.exists(p)
 			if needs_import(p):
 				entry["imported"] = FileAccess.file_exists(p + ".import")
-				var res: Resource = load(p) if entry.loadable else null
-				entry["type"] = res.get_class() if res != null else ""
+				# The type comes from the .import file: loading the resource just to name its
+				# type would upload every texture to the GPU again.
+				entry["type"] = imported_type(p)
 		report.append(entry)
 	return ok({"scanned": true, "files": report})
+
+
+## The resource type an imported asset loads as (from its .import file), or "".
+static func imported_type(path: String) -> String:
+	var cfg := ConfigFile.new()
+	if cfg.load(path + ".import") != OK:
+		return ""
+	return str(cfg.get_value("remap", "type", ""))
 
 
 func _write_result(path: String, content: String, created: bool) -> Dictionary:
