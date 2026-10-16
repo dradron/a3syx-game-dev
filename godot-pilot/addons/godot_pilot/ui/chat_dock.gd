@@ -9,9 +9,10 @@ const MessageView = preload("message_view.gd")
 const SettingsDialog = preload("settings_dialog.gd")
 const ClaudeCodeSession = preload("../agent/claude_code_session.gd")
 const ModelPicker = preload("model_picker.gd")
+const HistoryPanel = preload("history_panel.gd")
 
 const CHAT_DIR := "user://godot_pilot/chats"
-const MAX_HISTORY_MENU := 25
+const MAX_HISTORY_MENU := 100
 const CONTEXT_LIMIT := 20000
 const FETCH_MODELS_ITEM := "Fetch models…"
 
@@ -28,7 +29,8 @@ var agent: RefCounted
 var _scale := 1.0
 var _model_select: ModelPicker
 var _new_btn: Button
-var _history_btn: MenuButton
+var _history_btn: IconButton
+var _history_panel: Control = null
 var _settings_btn: Button
 var _scroll: ScrollContainer
 var _messages: MessageView
@@ -59,7 +61,6 @@ var _cards := {}  # tool call id -> ToolCard
 var _chat_id := ""
 var _chat_title := ""
 var _stick_to_bottom := true
-var _history_files: Array[String] = []
 var _save_pending := false
 var _active_model := ""  # exact model id reported for the latest reply
 
@@ -112,6 +113,7 @@ func _ready() -> void:
 
 
 func shutdown() -> void:
+	_close_history()
 	if agent != null:
 		_save_chat()
 		agent.shutdown()
@@ -177,12 +179,10 @@ func _build_ui() -> void:
 	_new_btn.custom_minimum_size = icon_size
 	_new_btn.pressed.connect(_on_new_chat_pressed)
 	top.add_child(_new_btn)
-	_history_btn = HistoryButton.new()
+	_history_btn = IconButton.new("history")
 	_history_btn.tooltip_text = "Previous chats in this project"
 	_history_btn.custom_minimum_size = icon_size
-	_history_btn.about_to_popup.connect(_fill_history_menu)
-	_history_btn.get_popup().id_pressed.connect(_on_history_chosen)
-	_history_btn.get_popup().popup_hide.connect(_history_btn.queue_redraw)
+	_history_btn.pressed.connect(_toggle_history)
 	top.add_child(_history_btn)
 	_settings_btn = IconButton.new("gear")
 	_settings_btn.tooltip_text = "Settings"
@@ -717,10 +717,12 @@ class TopIcons:
 		b.mouse_exited.connect(b.queue_redraw)
 
 
-## Hand-drawn top bar button ("plus" or "gear").
+## Hand-drawn top bar button ("plus", "history" or "gear"). `active` keeps the hover circle
+## while the panel it opened is showing.
 class IconButton:
 	extends Button
 	var kind := "gear"
+	var active := false
 
 	func _init(p_kind: String = "gear") -> void:
 		kind = p_kind
@@ -729,20 +731,7 @@ class IconButton:
 		TopIcons.flat_styles(self)
 
 	func _draw() -> void:
-		TopIcons.draw(self, kind, size, is_hovered() and not disabled)
-
-
-## The history button keeps its dropdown list of previous chats.
-class HistoryButton:
-	extends MenuButton
-
-	func _init() -> void:
-		flat = true
-		text = ""
-		TopIcons.flat_styles(self)
-
-	func _draw() -> void:
-		TopIcons.draw(self, "history", size, (is_hovered() or get_popup().visible) and not disabled)
+		TopIcons.draw(self, kind, size, (is_hovered() or active) and not disabled)
 
 
 ## "+" menu button drawn by hand so the plus is exactly centred (a font glyph sits off-centre).
@@ -1283,39 +1272,97 @@ func _save_chat() -> void:
 	}
 	var f := FileAccess.open(CHAT_DIR.path_join(_chat_id + ".json"), FileAccess.WRITE)
 	if f != null:
-		f.store_string(JSON.stringify(data))
+		# Unsorted keys keep "title" near the start, so the history list can read it cheaply.
+		f.store_string(JSON.stringify(data, "", false))
 
 
-func _fill_history_menu() -> void:
-	var popup := _history_btn.get_popup()
-	popup.clear()
-	_history_files.clear()
-	var entries: Array = []
-	var da := DirAccess.open(CHAT_DIR)
-	if da != null:
-		for f in da.get_files():
-			if f.ends_with(".json"):
-				var path := CHAT_DIR.path_join(f)
-				entries.append({"path": path, "time": FileAccess.get_modified_time(path)})
-	entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.time > b.time)
-	if entries.is_empty():
-		popup.add_item("No saved chats yet")
-		popup.set_item_disabled(0, true)
-		return
-	for e in entries.slice(0, MAX_HISTORY_MENU):
-		var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(e.path))
-		if typeof(data) != TYPE_DICTIONARY:
-			continue
-		popup.add_item("%s  ·  %s" % [str(data.get("title", "Untitled")).left(48), str(data.get("updated", "")).left(16)], _history_files.size())
-		_history_files.append(e.path)
+# ---------------------------------------------------------------- history panel
 
-
-func _on_history_chosen(id: int) -> void:
-	if id < 0 or id >= _history_files.size():
+func _toggle_history() -> void:
+	if _history_panel != null:
+		_close_history()
 		return
 	_save_chat()
-	if not _load_chat_file(_history_files[id]):
+	_history_panel = HistoryPanel.new()
+	_history_panel.setup(_history_btn, chat_entries(CHAT_DIR, _chat_id, MAX_HISTORY_MENU), _scale)
+	_history_panel.chosen.connect(_on_history_chosen)
+	_history_panel.delete_requested.connect(_on_history_delete)
+	_history_panel.dismissed.connect(_close_history)
+	EditorInterface.get_base_control().add_child(_history_panel)
+	_history_panel.place()
+	_history_btn.active = true
+	_history_btn.queue_redraw()
+
+
+func _close_history() -> void:
+	if _history_panel != null and is_instance_valid(_history_panel):
+		_history_panel.queue_free()
+	_history_panel = null
+	if _history_btn != null:
+		_history_btn.active = false
+		_history_btn.queue_redraw()
+
+
+func _on_history_chosen(path: String) -> void:
+	_close_history()
+	if path.get_file() == _chat_id + ".json":
+		return
+	_save_chat()
+	if not _load_chat_file(path):
 		_messages.add_notice("That chat file could not be read.", true)
+
+
+func _on_history_delete(path: String) -> void:
+	if not path.begins_with(CHAT_DIR) or not path.ends_with(".json"):
+		return
+	DirAccess.remove_absolute(path)
+	if path.get_file() == _chat_id + ".json":
+		_new_chat()
+
+
+## Saved chats, newest first: [{path, title, time, current}].
+static func chat_entries(dir: String, current_id: String, limit: int) -> Array:
+	var entries: Array = []
+	var da := DirAccess.open(dir)
+	if da == null:
+		return entries
+	for f in da.get_files():
+		if f.ends_with(".json"):
+			var path := dir.path_join(f)
+			entries.append({"path": path, "time": FileAccess.get_modified_time(path), "current": f == current_id + ".json"})
+	entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.time > b.time)
+	entries = entries.slice(0, limit)
+	for e: Dictionary in entries:
+		e["title"] = chat_title_of(e.path)
+	return entries
+
+
+## A chat's title without parsing the whole file (chats can hold large images). Newer files
+## keep "title" near the start; older ones were saved with sorted keys, so it is near the end.
+static func chat_title_of(path: String) -> String:
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return "Untitled chat"
+	var n := f.get_length()
+	var head := f.get_buffer(mini(n, 4096)).get_string_from_utf8()
+	var title := _find_title(head)
+	if title == "" and n > 4096:
+		f.seek(n - 4096)
+		title = _find_title(f.get_buffer(4096).get_string_from_utf8())
+	if title == "":
+		var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+		if typeof(data) == TYPE_DICTIONARY:
+			title = str(data.get("title", ""))
+	return title if title != "" else "Untitled chat"
+
+
+static func _find_title(text: String) -> String:
+	var re := RegEx.create_from_string("\"title\":(\"(?:[^\"\\\\]|\\\\.)*\")")
+	var m := re.search(text)
+	if m == null:
+		return ""
+	var v: Variant = JSON.parse_string(m.get_string(1))
+	return str(v) if typeof(v) == TYPE_STRING else ""
 
 
 ## Reopens the most recent chat when the editor starts, so nothing is lost if Godot closed
