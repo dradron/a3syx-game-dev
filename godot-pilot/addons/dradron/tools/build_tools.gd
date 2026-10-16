@@ -91,9 +91,9 @@ func _run_headless_script(args: Dictionary) -> Dictionary:
 		return fail(err)
 	if not FileAccess.file_exists(path):
 		return fail("Script not found: " + path)
-	var src := read_text(path)
-	if not (src.contains("extends SceneTree") or src.contains("extends MainLoop")):
-		return fail("The script must extend SceneTree or MainLoop (and call quit() when done).")
+	var bad := main_loop_script_error(path)
+	if bad != "":
+		return fail(bad)
 	var cli: Array = ["-s", path]
 	var extra: Array = args.get("args", []) if typeof(args.get("args")) == TYPE_ARRAY else []
 	if not extra.is_empty():
@@ -162,6 +162,11 @@ func _run_shell_command(args: Dictionary) -> Dictionary:
 	var command := str(args.command).strip_edges()
 	if command == "":
 		return fail("Empty command")
+	var script := godot_script_in_command(command)
+	if script != "":
+		var bad := main_loop_script_error(script)
+		if bad != "":
+			return fail(bad + " Not run: Godot would stop and wait for someone to close an alert box. Use run_headless_script for scripts that extend SceneTree.")
 	var timeout := clampi(int(args.get("timeout_seconds", 120)), 1, 600)
 	return _result(await run_shell(command, timeout * 1000))
 
@@ -173,3 +178,38 @@ func group_title() -> String:
 func is_relevant(_project_classes: Dictionary) -> bool:
 	return FileAccess.file_exists("res://export_presets.cfg") or DirAccess.dir_exists_absolute("res://addons/gut") \
 		or DirAccess.dir_exists_absolute("res://addons/gdUnit4")
+
+
+# ---------------------------------------------------------------- script checks
+
+## Why `godot -s <path>` would fail, or "" when the script can run that way. Godot reports a
+## script that is not a SceneTree/MainLoop with a modal alert box (even with --headless),
+## which blocks the process until someone clicks OK, so this is checked before starting it.
+static func main_loop_script_error(path: String) -> String:
+	if not FileAccess.file_exists(path):
+		return "Script not found: %s." % path
+	var re := RegEx.create_from_string("(?m)^\\s*extends\\s+([A-Za-z_][A-Za-z0-9_]*|\"[^\"]+\"|'[^']+')")
+	var m := re.search(FileAccess.get_file_as_string(path))
+	if m == null:
+		return "%s has no extends line, so it is a RefCounted; godot -s needs a script that extends SceneTree or MainLoop (and calls quit() when done)." % path
+	var base := m.get_string(1)
+	if base.begins_with("\"") or base.begins_with("'"):
+		return ""  # extends another script by path; let Godot decide
+	if ClassDB.class_exists(base):
+		if base == "MainLoop" or ClassDB.is_parent_class(base, "MainLoop"):
+			return ""
+		return "%s extends %s; godot -s needs a script that extends SceneTree or MainLoop (and calls quit() when done)." % [path, base]
+	return ""  # a class_name from the project; not checked
+
+
+## The script a command starts with `godot ... -s <script>` / `--script <script>`, as a
+## res:// or absolute path, or "" when the command does not run a script through Godot.
+static func godot_script_in_command(command: String) -> String:
+	var re := RegEx.create_from_string("(?i)godot[^\\s\"']*[\"']?\\s.*?(?:^|\\s)(?:-s|--script)\\s+[\"']?([^\\s\"']+\\.gd)")
+	var m := re.search(command)
+	if m == null:
+		return ""
+	var p := m.get_string(1).replace("\\", "/")
+	if p.begins_with("res://") or p.is_absolute_path():
+		return p
+	return "res://" + p.trim_prefix("./")

@@ -35,5 +35,6 @@ Practical notes:
 - For version control use git_status, git_diff, git_log, git_commit and git_push. When asked to commit, check git_status, commit the relevant changes with a clear message, and report the commit. Push only when the user asks; if git_push says pushing is turned off, tell the user where to enable it.
 - To playtest, run the scene, then drive it with game_send_input and check the result with game_get_property, game_get_scene_tree or capture_viewport. game_get_performance measures FPS.
 - Use the dedicated tools for project settings, input actions, autoloads, layers, tile maps, animations, resources and file moves (move_file keeps references working). Use search_in_files to find code before changing it.
+- To run a GDScript outside the editor, use run_headless_script (the script must extend SceneTree or MainLoop and call quit()); don't start the Godot executable through run_shell_command.
 - run_gdscript and run_shell_command are last resorts for things no other tool covers. They normally need the user's approval, and changes made with run_gdscript cannot be undone.
 - If the user rejects a tool call, do not retry it; ask what they want instead.

@@ -509,6 +509,17 @@ func _test_build() -> void:
 	check(hs.ok and str(hs.result.output).contains("pilot-headless 42") and str(hs.result.output).contains("abc"), "run_headless_script", hs.get("result"))
 	var not_tree: Dictionary = await t("run_headless_script", {"path": "res://t2/state.gd"})
 	check(not not_tree.ok, "run_headless_script needs a SceneTree script")
+	# Godot shows a blocking alert box for `godot -s` with a non-SceneTree script, so the shell
+	# tool refuses that up front instead of hanging until someone clicks OK.
+	var BT = load("res://addons/dradron/tools/build_tools.gd")
+	check(BT.godot_script_in_command('"C:\\Godot_v4.7.2-stable_win64.exe" --headless --path . -s res://tools/balance_test.gd') == "res://tools/balance_test.gd", "finds the script in a godot -s command")
+	check(BT.godot_script_in_command("godot --headless --script tools/x.gd -- 1") == "res://tools/x.gd", "relative --script paths become res://")
+	check(BT.godot_script_in_command("npm run build") == "", "other commands are left alone")
+	var started := Time.get_ticks_msec()
+	var blocked: Dictionary = await t("run_shell_command", {"command": "\"%s\" --headless --path . -s res://t2/state.gd" % OS.get_executable_path()})
+	check(not blocked.ok and str(blocked.error).contains("alert box") and Time.get_ticks_msec() - started < 3000, "shell godot -s with a non-SceneTree script is refused at once", blocked.get("error"))
+	var allowed: Dictionary = await t("run_shell_command", {"command": "\"%s\" --headless --path . -s res://t2/tool_script.gd" % OS.get_executable_path(), "timeout_seconds": 60})
+	check(allowed.ok and str(allowed.result.output).contains("pilot-headless 42"), "shell godot -s with a SceneTree script still runs", allowed.get("result"))
 	var sh: Dictionary = await t("run_shell_command", {"command": "echo pilot-shell"})
 	check(sh.ok and str(sh.result.output).contains("pilot-shell") and sh.result.exit_code == 0, "run_shell_command", sh.get("result"))
 	var sh_fail: Dictionary = await t("run_shell_command", {"command": "exit 3"})
