@@ -11,6 +11,7 @@ const ClaudeCodeSession = preload("../agent/claude_code_session.gd")
 const ModelPicker = preload("model_picker.gd")
 const Icons = preload("icons.gd")
 const Fonts = preload("fonts.gd")
+const PromptRail = preload("prompt_rail.gd")
 const HistoryPanel = preload("history_panel.gd")
 
 const CHAT_DIR := "user://godot_pilot/chats"
@@ -232,10 +233,16 @@ func _build_ui() -> void:
 	top.add_child(_settings_btn)
 
 	# Transcript.
+	# Transcript plus, on its right, the rail of the user's prompts.
+	var transcript_row := HBoxContainer.new()
+	transcript_row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	transcript_row.add_theme_constant_override("separation", 0)
+	add_child(transcript_row)
 	_scroll = ScrollContainer.new()
 	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	add_child(_scroll)
+	transcript_row.add_child(_scroll)
 	var pad := MarginContainer.new()
 	pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	pad.add_theme_constant_override("margin_left", int(4 * _scale))
@@ -246,6 +253,9 @@ func _build_ui() -> void:
 	_messages = MessageView.new()
 	_messages.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	pad.add_child(_messages)
+	_prompt_rail = PromptRail.new()
+	_prompt_rail.setup(_scroll, _messages, _scale)
+	transcript_row.add_child(_prompt_rail)
 	_messages.set_text_size(int(Settings.get_value("ui/font_size")))
 	_scroll.get_v_scroll_bar().changed.connect(_on_scroll_range_changed)
 	_scroll.get_v_scroll_bar().value_changed.connect(_on_scroll_value_changed)
@@ -419,6 +429,7 @@ func _update_placeholder() -> void:
 
 
 var _mic_btn: Button = null
+var _prompt_rail: Control = null
 
 ## Presses Win+H for the user: a hidden PowerShell call to user32 keybd_event. Kept as a
 ## script file so no command-line quoting is involved.
