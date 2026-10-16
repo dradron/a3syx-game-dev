@@ -195,9 +195,9 @@ Open your project in Godot with the plugin enabled, then ask your agent somethin
 
 ## Tools
 
-GodotPilot has 234 tools. Read tools never change anything. Write tools ask first (see *Approvals* under [Using the chat dock](#using-the-chat-dock)), and nearly all of them can be undone with Ctrl+Z.
+GodotPilot has 235 tools. Read tools never change anything. Write tools ask first (see *Approvals* under [Using the chat dock](#using-the-chat-dock)), and nearly all of them can be undone with Ctrl+Z.
 
-**Tool profiles keep requests small.** Sending every tool description with every message would cost tens of thousands of tokens, so by default (*Settings > Tools > Smart*) the model is offered the core groups plus the groups your project actually uses: tile map tools appear once a scene has a TileMapLayer, debugger tools while the game runs, 3D tools in 3D projects, and so on. Everything else stays one step away: the model calls `find_tools` to search all 234 tools and `call_tool` to run one, with the same approvals and undo. You can set any group to Always or Off, or switch to *All* to offer every tool (useful for MCP clients with large context windows).
+**Tool profiles keep requests small.** Sending every tool description with every message would cost tens of thousands of tokens, so by default (*Settings > Tools > Smart*) the model is offered the core groups plus the groups your project actually uses: tile map tools appear once a scene has a TileMapLayer, debugger tools while the game runs, 3D tools in 3D projects, and so on. Everything else stays one step away: the model calls `find_tools` to search all 235 tools and `call_tool` to run one, with the same approvals and undo. You can set any group to Always or Off, or switch to *All* to offer every tool (useful for MCP clients with large context windows).
 
 **Scenes and nodes**
 
@@ -244,6 +244,7 @@ GodotPilot has 234 tools. Read tools never change anything. Write tools ask firs
 | `list_layer_names` / `set_layer_name` | read / write | Physics, render, navigation and avoidance layer names |
 | `list_audio_buses` / `set_audio_bus` | read / write | Volume, mute, solo, sends, effects |
 | `get_class_docs` / `search_classes` | read | `ClassDB` members and class search, so the model doesn't invent APIs |
+| `get_godot_guidelines` | read | Best practices the agent follows: project structure and naming, GDScript standards, scenes, performance, UI, signals, resources, physics, input, saving, 2D/3D, mobile, multiplayer |
 | `open_in_editor` / `select_in_filesystem` / `set_main_screen` | read | Show things to the user |
 | `editor_undo` / `editor_redo` | write | Same as Ctrl+Z / Ctrl+Shift+Z |
 | `get_editor_setting` / `set_editor_setting` | read / write | Editor settings (GodotPilot's own settings are off limits) |

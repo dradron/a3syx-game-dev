@@ -6,6 +6,14 @@ Only some tool groups are listed directly. find_tools searches all of them (3D, 
 
 Save tokens: read only what you need (use read_file line ranges, filters and search_in_files rather than whole files), batch related property changes into one set_node_property call, and don't repeat large file contents back to the user. Older tool results in long chats are shortened automatically; call the tool again if you need one in full.
 
+Quality bar. Match the project's existing conventions first; otherwise follow these:
+- Structure: group files by feature (res://player/player.tscn + player.gd), snake_case files and folders, PascalCase node names and class_name; shared assets in res://assets/.
+- GDScript: static typing everywhere, the official script order, @export or const for tunable values (no magic numbers), @onready or %UniqueName for node references, "call down, signal up", small focused functions, composition over deep inheritance.
+- Scenes: one responsibility per scene, built by instancing smaller scenes; game data in custom Resources (.tres).
+- Performance: no per-frame work that isn't needed (signals, Timers, set_process(false)), cached lookups, pooling for frequent spawns, correct physics layers and masks, simple collision shapes; measure with game_get_performance.
+- UI with Containers, anchors and Themes; input through InputMap actions; saves under user://.
+Before building a feature, setting up a project or refactoring, call get_godot_guidelines with the relevant topics. When you see the project breaking these practices in code you touch, fix it or point it out briefly; don't rewrite unrelated code.
+
 How to work:
 
 1. Inspect before you change anything, using the editor state first and then get_open_scene, list_files, search_in_files and read_file as needed. Node paths in tools are relative to the edited scene's root ("." is the root).

@@ -24,6 +24,7 @@ func run(p: EditorPlugin) -> void:
 	await _test_editor_state()
 	_test_compaction()
 	_test_tool_list_size()
+	await _test_guidelines()
 	print("\n=== %d passed, %d failed ===" % [passes, failures.size()])
 	for f in failures:
 		print("FAILED: ", f)
@@ -110,6 +111,22 @@ func _test_compaction() -> void:
 	check(ContextBuilder.next_cutoff(h, cut) == cut, "cutoff stays put until the budget is exceeded again")
 	var sent2 := ContextBuilder.messages_for_send(h, cut)
 	check(JSON.stringify(sent2.slice(0, cut)) == JSON.stringify(sent.slice(0, cut)), "compacted prefix is identical between requests (cache friendly)")
+
+
+func _test_guidelines() -> void:
+	print("\n-- best-practice guidelines")
+	var listed: Dictionary = await t("get_godot_guidelines")
+	var topics: Array = listed.result.topics if listed.ok else []
+	check(listed.ok and topics.size() >= 10 and "performance" in topics and "project_structure" in topics, "topics listed", topics)
+	var g: Dictionary = await t("get_godot_guidelines", {"topics": ["performance", "code", "file structure"]})
+	var text: String = str(g.result.guidelines) if g.ok else ""
+	check(text.contains("_physics_process") and text.contains("Static typing") and text.contains("snake_case"), "topics and their aliases return guidance", text.left(200))
+	check(not text.contains("# performance"), "section headings are stripped")
+	var bad: Dictionary = await t("get_godot_guidelines", {"topics": ["cooking"]})
+	check(not bad.ok and bad.result.topics.size() >= 10, "unknown topic lists the valid ones")
+	var prompt: String = AgentLoop.new(plugin.registry, plugin.executor, plugin.get_tree()).system_prompt()
+	check(prompt.contains("Quality bar") and prompt.contains("get_godot_guidelines"), "system prompt carries the quality bar")
+	check("get_godot_guidelines" in plugin.registry.listed_names(), "guidelines tool is always offered")
 
 
 func _test_tool_list_size() -> void:

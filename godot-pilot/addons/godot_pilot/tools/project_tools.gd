@@ -17,6 +17,10 @@ func get_tools() -> Array:
 				"filter": s_str("Only include members whose name contains this text (case-insensitive)."),
 			},
 			["class_name"], _get_class_docs),
+		_tool("get_godot_guidelines", ToolBase.KIND_READ,
+			"Godot best practices to follow when building or reorganising: project structure and naming, GDScript code standards, scene composition, performance, UI, signals, data resources, physics, input, saving, 2D, 3D, mobile and multiplayer. Call with the topic(s) relevant to the task.",
+			{"topics": s_arr("Topics, e.g. [\"performance\", \"gdscript\"]. Empty: list the topics.")},
+			[], _get_guidelines),
 		_tool("set_main_scene", ToolBase.KIND_WRITE,
 			"Set the project's main scene (application/run/main_scene), which run_project starts.",
 			{"path": s_str("res:// path of a .tscn/.scn file.")},
@@ -82,6 +86,50 @@ func _set_main_scene(args: Dictionary) -> Dictionary:
 	ur.add_undo_method(ProjectSettings, "save")
 	ur.commit_action()
 	return ok({"main_scene": path, "previous": old})
+
+
+# ---------------------------------------------------------------- guidelines
+
+const GUIDELINES_PATH := "../agent/guidelines.md"
+
+
+## Sections of agent/guidelines.md: "# topic" headings followed by bullet lists.
+func _guideline_sections() -> Dictionary:
+	var path: String = get_script().resource_path.get_base_dir().path_join(GUIDELINES_PATH).simplify_path()
+	var sections := {}
+	var current := ""
+	for line in FileAccess.get_file_as_string(path).split("\n"):
+		if line.begins_with("# "):
+			current = line.substr(2).strip_edges()
+			sections[current] = ""
+		elif current != "":
+			sections[current] += line + "\n"
+	return sections
+
+
+func _get_guidelines(args: Dictionary) -> Dictionary:
+	var sections := _guideline_sections()
+	var wanted: Array = args.get("topics", []) if typeof(args.get("topics")) == TYPE_ARRAY else []
+	if wanted.is_empty():
+		return ok({"topics": sections.keys(), "hint": "Call again with the topics relevant to the task."})
+	var out := PackedStringArray()
+	var unknown: Array = []
+	for t in wanted:
+		var key := str(t).strip_edges().to_lower().replace(" ", "_")
+		if key in ["code", "code_structure", "style"]:
+			key = "gdscript"
+		elif key in ["files", "file_structure", "structure", "folders", "naming"]:
+			key = "project_structure"
+		if sections.has(key):
+			out.append(str(sections[key]).strip_edges())
+		else:
+			unknown.append(str(t))
+	if out.is_empty():
+		return fail("Unknown topic(s): %s" % ", ".join(unknown), {"topics": sections.keys()})
+	var result := {"guidelines": "\n\n".join(out)}
+	if not unknown.is_empty():
+		result["unknown_topics"] = unknown
+	return ok(result)
 
 
 # ---------------------------------------------------------------- class docs
