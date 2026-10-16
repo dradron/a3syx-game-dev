@@ -44,6 +44,8 @@ const TOOL_GROUPS := [
 	preload("tools/csharp_tools.gd"),
 	preload("tools/debugger_tools.gd"),
 	preload("tools/runtime_extra_tools.gd"),
+	preload("tools/threed_tools.gd"),
+	preload("tools/physics_tools.gd"),
 	preload("tools/meta_tools.gd"),
 ]
 
