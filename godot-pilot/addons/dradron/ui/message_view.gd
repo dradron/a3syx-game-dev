@@ -567,8 +567,14 @@ class CodeBox:
 	var _lang_label: Label
 	var _copy: Button
 	var _body: RichTextLabel
+	## Copy sits on a layer above the code, so it can stay in view while a long block scrolls.
+	var _overlay: Control
+	var _scroll: ScrollContainer
+	var _stuck_style: StyleBoxFlat
+	var _s := 1.0
 
 	func setup(scale: float) -> void:
+		_s = scale
 		var sb := StyleBoxFlat.new()
 		sb.bg_color = Color(0, 0, 0, 0.35)
 		sb.border_color = Color(1, 1, 1, 0.08)
@@ -600,7 +606,15 @@ class CodeBox:
 		_copy.add_theme_font_size_override("font_size", int(11 * scale))
 		_copy.add_theme_color_override("font_color", MUTED)
 		_copy.pressed.connect(_on_copy)
-		head.add_child(_copy)
+		# Background for when the button floats over the code.
+		_stuck_style = StyleBoxFlat.new()
+		_stuck_style.bg_color = Color(0.11, 0.115, 0.125, 0.96)
+		_stuck_style.set_corner_radius_all(int(6 * scale))
+		_stuck_style.content_margin_left = 6 * scale
+		_stuck_style.content_margin_right = 6 * scale
+		for state in ["normal", "hover", "pressed"]:
+			_copy.add_theme_stylebox_override(state, _stuck_style)  # drawn only while not flat
+		head.custom_minimum_size.y = _copy.get_combined_minimum_size().y
 		_body = Widgets.rich("", scale)
 		var mono: Font = null
 		if mono == null:
@@ -613,6 +627,44 @@ class CodeBox:
 		_body.add_theme_font_size_override("normal_font_size", int(12 * scale))
 		_body.add_theme_font_size_override("mono_font_size", int(12 * scale))
 		col.add_child(_body)
+		_overlay = Control.new()
+		_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(_overlay)  # last child: drawn above the code
+		_overlay.add_child(_copy)
+		_overlay.resized.connect(_place_copy)
+
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_ENTER_TREE:
+			var n := get_parent()
+			while n != null and not n is ScrollContainer:
+				n = n.get_parent()
+			_scroll = n as ScrollContainer
+			# Scrolling moves the scroll container's content; follow that (it also fires for
+			# scroll positions set from code, which the scrollbar's signal does not).
+			if _content() != null and not _content().item_rect_changed.is_connected(_place_copy):
+				_content().item_rect_changed.connect(_place_copy)
+			_place_copy.call_deferred()
+		elif what == NOTIFICATION_EXIT_TREE:
+			if _content() != null and _content().item_rect_changed.is_connected(_place_copy):
+				_content().item_rect_changed.disconnect(_place_copy)
+			_scroll = null
+
+	func _content() -> Control:
+		return _scroll.get_child(0) as Control if _scroll != null and _scroll.get_child_count() > 0 else null
+
+	## Top right of the block; once the block's top scrolls out of view, the button follows the
+	## top of the visible area until it reaches the bottom of the block.
+	func _place_copy() -> void:
+		if _copy == null or _overlay == null:
+			return
+		var btn := _copy.get_combined_minimum_size()
+		var y := 0.0
+		if _scroll != null and is_inside_tree():
+			var hidden_top := _scroll.get_global_rect().position.y - _overlay.get_global_rect().position.y
+			y = clampf(hidden_top + 4.0 * _s, 0.0, maxf(0.0, _overlay.size.y - btn.y))
+		_copy.flat = y <= 0.0
+		_copy.size = btn
+		_copy.position = Vector2(roundf(_overlay.size.x - btn.x), roundf(y))
 
 	func set_code(code: String, lang: String) -> void:
 		_code = code
