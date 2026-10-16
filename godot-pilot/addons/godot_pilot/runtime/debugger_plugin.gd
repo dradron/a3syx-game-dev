@@ -18,7 +18,38 @@ func _has_capture(prefix: String) -> bool:
 	return prefix == CAPTURE
 
 
+var _next_id := 0
+var _replies := {}  # request id -> Dictionary
+
+
+## Sends a request to the running game and waits for its reply (see pilot_runtime.gd).
+## Returns { ok, error, ... }.
+func request(method: String, args: Dictionary, timeout_ms: int = 15000) -> Dictionary:
+	var session: EditorDebuggerSession = null
+	for s: EditorDebuggerSession in get_sessions():
+		if s.is_active():
+			session = s
+	if session == null:
+		return {"ok": false, "error": "The game is not running. Start it with run_project or run_current_scene first."}
+	_next_id += 1
+	var id := _next_id
+	session.send_message(CAPTURE + ":request", [id, method, JSON.stringify(args)])
+	var tree := Engine.get_main_loop() as SceneTree
+	var deadline := Time.get_ticks_msec() + timeout_ms
+	while not _replies.has(id) and Time.get_ticks_msec() < deadline:
+		await tree.process_frame
+	if not _replies.has(id):
+		return {"ok": false, "error": "The game did not answer in time. Is the GodotPilotRuntime autoload enabled, and is the game paused at an error?"}
+	var r: Dictionary = _replies[id]
+	_replies.erase(id)
+	return r
+
+
 func _capture(message: String, data: Array, _session_id: int) -> bool:
+	if message.ends_with(":reply") and data.size() >= 2:
+		var parsed: Variant = JSON.parse_string(str(data[1]))
+		_replies[int(data[0])] = parsed if typeof(parsed) == TYPE_DICTIONARY else {"ok": false, "error": "bad reply"}
+		return true
 	if message.ends_with("capture_result"):
 		capture_received.emit({
 			"png": str(data[0]) if data.size() > 0 else "",

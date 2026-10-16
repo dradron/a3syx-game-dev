@@ -13,6 +13,9 @@ var description: String
 var input_schema: Dictionary
 var kind: String
 var handler: Callable
+## Dangerous tools (terminal commands, running editor scripts) ask before running even when
+## Auto-approve is on, unless the user also allowed them ("auto_approve_dangerous").
+var dangerous := false
 
 
 func _init(p_name: String, p_kind: String, p_description: String, p_schema: Dictionary, p_handler: Callable) -> void:

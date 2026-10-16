@@ -29,6 +29,7 @@ const DEFAULTS := {
 	"claude_code/resolved_models": {},
 	"temperature": 0.2,
 	"auto_approve": false,
+	"auto_approve_dangerous": false,
 	"response_style": "concise",
 	"git/allow_push": false,
 	"ui/font_size": 14,

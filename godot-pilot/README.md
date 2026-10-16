@@ -87,7 +87,7 @@ Signing in happens in Claude Code, Anthropic's own app. GodotPilot never handles
 
 - Type a request and press **Enter** to send it (**Shift+Enter** inserts a new line). Click **Stop** to cancel at any point, even in the middle of a reply.
 - **Tool cards** show each call's arguments, status (pending, awaiting approval, running, done, failed) and result. Click a card to expand it.
-- **Approvals**: write tools wait for **Approve**, **Reject** or **Always allow this session**. To skip approvals entirely, enable *Auto-approve* in Settings.
+- **Approvals**: write tools wait for **Approve**, **Reject** or **Always allow this session**. To skip approvals, enable *Auto-approve* in Settings. Terminal commands and editor scripts still ask unless you also allow them (or turn on *All permissions*).
 - **Images**: press **Ctrl+V** to paste a screenshot (e.g. after Win+Shift+S), drag images from the FileSystem dock or File Explorer onto the chat, or use **+ → Attach image… / Attach editor screenshot**. Large images are scaled to 1568 px.
 - **Context chips** attach the scene tree, the selected nodes, the open script or the latest errors to your next message.
 - **Fix errors** collects the errors from the Output panel and the Debugger and asks the agent to fix them. The agent then validates its changes and runs the scene again.
@@ -194,27 +194,96 @@ Open your project in Godot with the plugin enabled, then ask your agent somethin
 
 ## Tools
 
+GodotPilot has 109 tools. Read tools never change anything. Write tools ask first (see *Approvals* under [Using the chat dock](#using-the-chat-dock)), and nearly all of them can be undone with Ctrl+Z.
+
+**Scenes and nodes**
+
+| Tool | Kind | Purpose |
+|---|---|---|
+| `get_open_scene` | read | The edited scene's node tree (name, type, path, script, key non-default properties) |
+| `open_scene` / `create_scene` / `save_scene` / `reload_scene` | write | `create_scene` takes a root node type |
+| `create_inherited_scene` / `save_branch_as_scene` | write | Inherit from a scene; turn a branch into its own scene and instance it |
+| `get_scene_dependencies` | read | Files a scene or resource uses, optionally recursive |
+| `add_node` / `instance_scene` | write | Add a node (type, name, initial properties) or a PackedScene |
+| `remove_node` / `rename_node` / `reparent_node` / `duplicate_node` / `move_node` | write | Keep ownership correct and undo cleanly |
+| `find_nodes` | read | Search by name pattern, class, group or script |
+| `get_node_properties` / `set_node_property` | read / write | Converts JSON to Vector2/3, Color, NodePath, enums and resources |
+| `add_to_group` / `remove_from_group` / `list_groups` | write / read | Node groups |
+| `connect_signal` / `disconnect_signal` / `list_signal_connections` | write / read | Saved signal connections |
+| `get_node_warnings` | read | The configuration warnings shown in the Scene dock |
+| `set_control_layout` | write | Anchor presets for UI (full rect, center, top wide...) |
+| `set_collision_layers` | write | Physics layers and mask, by number or layer name |
+| `get_selection` / `set_selection` | read / write | Nodes selected in the editor |
+
+**Scripts, files and resources**
+
+| Tool | Kind | Purpose |
+|---|---|---|
+| `create_script` / `attach_script` / `validate_script` | write / read | Create from a template or full source, attach, compile-check with line numbers |
+| `get_script_info` | read | Outline of a script: class, signals, exports, functions with line numbers |
+| `list_files` / `read_file` / `write_file` / `edit_file` | read / write | Any text file, including `.gitignore` and configs |
+| `search_in_files` / `replace_in_files` | read / write | Project-wide text or regex search and replace (with dry run) |
+| `move_file` / `copy_file` / `delete_file` / `create_folder` | write | Keeps `.import`/`.uid` files and `res://` references in step |
+| `get_file_info` / `find_references` | read | Size, type, UID, import status; which files use a file |
+| `refresh_filesystem` | read | Rescan and import new assets |
+| `create_resource` / `get_resource_properties` / `set_resource_property` | write / read | `.tres` files of any Resource class |
+| `create_shader_material` / `set_shader_parameter` | write | Shader and material, assigned to a node; uniforms by name |
+
+**Project, editor and engine docs**
+
 | Tool | Kind | Purpose |
 |---|---|---|
 | `get_project_info` | read | Name, Godot version, main scene, autoloads, input map, rendering method, window size |
-| `list_files` | read | List `res://` files, filtered by extension or glob |
-| `read_file` / `write_file` | read / write | Text files: scripts, scenes, resources, shaders, configs |
-| `get_open_scene` | read | The edited scene's node tree (name, type, path, script, key non-default properties) |
-| `open_scene` / `create_scene` / `save_scene` | write | `create_scene` takes a root node type |
-| `add_node` | write | Parent, type, name and initial properties |
-| `remove_node` / `rename_node` / `reparent_node` / `duplicate_node` | write | Keep ownership correct and undo cleanly |
-| `get_node_properties` | read | Editor-visible properties with types and values (optionally only changed ones) |
-| `set_node_property` | write | One or many properties; converts JSON to Vector2/3, Color, NodePath, enums and resources |
-| `instance_scene` | write | Add a PackedScene as a child |
-| `create_script` / `attach_script` | write | Create a GDScript from a template or from full source, then attach it |
-| `connect_signal` | write | Persistent signal connection between nodes |
-| `get_class_docs` | read | Properties, methods, signals and enums from `ClassDB`, so the model doesn't invent APIs (maps Godot 3 names to Godot 4) |
-| `set_main_scene` | write | Set `application/run/main_scene` |
+| `get_project_setting` / `set_project_setting` / `set_main_scene` | read / write | Any project setting, or every setting under a prefix |
+| `list_input_actions` / `add_input_action` / `remove_input_action` | read / write | Input map: keys, mouse buttons, joypad |
+| `add_autoload` / `remove_autoload` | write | Global singletons |
+| `list_plugins` / `set_plugin_enabled` | read / write | Editor plugins in `res://addons` |
+| `list_layer_names` / `set_layer_name` | read / write | Physics, render, navigation and avoidance layer names |
+| `list_audio_buses` / `set_audio_bus` | read / write | Volume, mute, solo, sends, effects |
+| `get_class_docs` / `search_classes` | read | `ClassDB` members and class search, so the model doesn't invent APIs |
+| `open_in_editor` / `select_in_filesystem` / `set_main_screen` | read | Show things to the user |
+| `editor_undo` / `editor_redo` | write | Same as Ctrl+Z / Ctrl+Shift+Z |
+| `get_editor_setting` / `set_editor_setting` | read / write | Editor settings (GodotPilot's own settings are off limits) |
+| `run_gdscript` | write, always asks | Run a GDScript snippet in the editor and return its result |
+
+**Running, playtesting and building**
+
+| Tool | Kind | Purpose |
+|---|---|---|
 | `run_project` / `run_current_scene` / `stop_project` | write | Run, wait, then report output and errors |
 | `get_output_log` | read | Output panel, Debugger errors and the game's log file |
-| `validate_script` | read | Compile a GDScript and return errors with line numbers |
 | `capture_viewport` | read | PNG of the 2D or 3D editor viewport, or of the running game |
-| `get_selection` / `set_selection` | read / write | Nodes selected in the editor |
+| `game_send_input` | write | Play the running game: actions, keys, clicks, waits |
+| `game_get_scene_tree` / `game_get_property` | read | The live scene tree and values while the game runs |
+| `game_set_property` / `game_call_method` | write | Change values or call methods in the running game |
+| `game_get_performance` | read | FPS, frame times, node and draw-call counts, memory |
+| `run_tests` | write | GUT or GdUnit4 tests, headless |
+| `run_headless_script` | write | A `SceneTree` script in a separate headless Godot |
+| `list_export_presets` / `export_project` | read / write | Export with a preset |
+| `run_shell_command` | write, always asks | A terminal command in the project folder |
+
+**2D tile maps and animation**
+
+| Tool | Kind | Purpose |
+|---|---|---|
+| `tilemap_info` / `tilemap_get_cells` | read | TileSet sources, tiles and terrains; painted cells |
+| `tilemap_set_cells` / `tilemap_fill_rect` / `tilemap_paint_terrain` / `tilemap_erase` | write | Paint `TileMapLayer` (and older `TileMap`) nodes |
+| `list_animations` | read | AnimationPlayer and AnimatedSprite animations |
+| `create_animation` / `add_animation_track` / `remove_animation` | write | Animations with value, method and bezier tracks |
+| `setup_animated_sprite` | write | SpriteFrames from images or a sprite sheet grid |
+
+**Git and web**
+
+| Tool | Kind | Purpose |
+|---|---|---|
+| `git_status` / `git_diff` / `git_log` | read | Repository state |
+| `git_commit` | write | Stage and commit |
+| `git_push` | write | Only when *Allow git push* is on in Settings |
+| `fetch_url` | read | Read a web page (public addresses only) |
+
+The two "always asks" tools can do anything your user account can. They ask for approval even when *Auto-approve* is on, unless you also enable *Also run terminal commands and editor scripts without asking*.
+
+The `game_*` tools talk to the running game through the `GodotPilotRuntime` autoload, which the plugin adds while it is enabled. The autoload only answers when the game was started from the editor, so it does nothing in exported games.
 
 Each tool returns `{ "ok": bool, "result": ..., "error": "..." }`. Screenshots also carry `images`.
 
@@ -234,7 +303,7 @@ Each tool returns `{ "ok": bool, "result": ..., "error": "..." }`. Screenshots a
 - **Secrets stay out of the project.** API keys and the bridge token live in Godot's per-user editor settings. The discovery file lives in your user config folder. Chats are saved under `user://`. The test suite scans every file under `res://`, including `.godot/`, to make sure no key or token is written there.
 - **The bridge is local and authenticated.** It binds `127.0.0.1` only, and a client must send the token as its first message or it is disconnected. You can regenerate the token in Settings.
 - **Path checks.** Paths must start with `res://`, cannot contain `..` or escape the project, and cannot target `.godot/` or the plugin's own folder. Only text file types can be written.
-- **Approvals.** Write tools ask first in the chat dock, unless you enable *Auto-approve*. MCP write calls can require approval too.
+- **Approvals.** Write tools ask first in the chat dock, unless you enable *Auto-approve*. Terminal commands (`run_shell_command`) and editor scripts (`run_gdscript`) keep asking unless you allow them separately. MCP write calls can require approval too.
 
 ## Demo project
 
@@ -270,7 +339,8 @@ The tests run inside a real, headless Godot editor. The runner copies the Godot 
 ```bash
 export GODOT_BIN=/path/to/Godot_v4.x            # or pass --godot <path>
 
-node scripts/godot-test.mjs editor_tests.gd                   # every tool, undo/redo, path checks, approvals
+node scripts/godot-test.mjs editor_tests.gd                   # core tools, undo/redo, path checks, approvals
+node scripts/godot-test.mjs more_tools_tests.gd               # the other tool groups, including a running game
 node scripts/godot-test.mjs --mock agent_tests.gd             # agent loop, all three providers, dock flows, Fix errors
 node scripts/godot-test.mjs lifecycle_tests.gd                # enable/disable, bridge shutdown, secret scan
 node scripts/godot-test.mjs claude_code_tests.gd              # real Claude Code + your signed-in plan (uses a little usage)

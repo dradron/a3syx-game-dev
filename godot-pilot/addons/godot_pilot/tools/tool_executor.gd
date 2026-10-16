@@ -41,6 +41,8 @@ func needs_approval(tool: RefCounted, source: String) -> bool:
 		return false
 	if source == SOURCE_MCP:
 		return bool(Settings.get_value("bridge/require_approval"))
+	if tool.dangerous:
+		return not bool(Settings.get_value("auto_approve_dangerous"))
 	return not bool(Settings.get_value("auto_approve"))
 
 

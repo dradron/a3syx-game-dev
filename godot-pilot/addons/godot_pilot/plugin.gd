@@ -20,6 +20,16 @@ const TOOL_GROUPS := [
 	preload("tools/vision_tools.gd"),
 	preload("tools/git_tools.gd"),
 	preload("tools/web_tools.gd"),
+	preload("tools/node_ops_tools.gd"),
+	preload("tools/scene_ops_tools.gd"),
+	preload("tools/resource_tools.gd"),
+	preload("tools/filesystem_tools.gd"),
+	preload("tools/settings_tools.gd"),
+	preload("tools/editor_tools.gd"),
+	preload("tools/runtime_tools.gd"),
+	preload("tools/tilemap_tools.gd"),
+	preload("tools/animation_tools.gd"),
+	preload("tools/build_tools.gd"),
 ]
 
 const RUNTIME_AUTOLOAD := "GodotPilotRuntime"

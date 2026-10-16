@@ -45,6 +45,7 @@ var _cc_status: Label
 var _cc_signin: Button
 var _login_poll := 0
 var _auto_approve: CheckBox
+var _auto_dangerous: CheckBox
 var _style: OptionButton
 var _allow_all: CheckBox
 var _font_size: SpinBox
@@ -166,13 +167,18 @@ func _build() -> void:
 	grid = _section(root, "Agent")
 	_allow_all = CheckBox.new()
 	_allow_all.text = "Allow everything: no confirmations, web access and git push on"
-	_allow_all.tooltip_text = "Turns on Auto-approve, Web access and Allow git push, and lets MCP clients act without asking.\nTurn it off to go back to the defaults (asks before changes, no push)."
+	_allow_all.tooltip_text = "Turns on Auto-approve (terminal commands included), Web access and Allow git push, and lets MCP clients act without asking.\nTurn it off to go back to the defaults (asks before changes, no push)."
 	_allow_all.toggled.connect(_on_allow_all_toggled)
 	_row(grid, "All permissions", _allow_all)
 	_auto_approve = CheckBox.new()
 	_auto_approve.text = "Run write tools without asking"
 	_auto_approve.toggled.connect(func(_on: bool) -> void: _sync_allow_all())
 	_row(grid, "Auto-approve", _auto_approve)
+	_auto_dangerous = CheckBox.new()
+	_auto_dangerous.text = "Also run terminal commands and editor scripts without asking"
+	_auto_dangerous.tooltip_text = "run_shell_command and run_gdscript can do anything your user account can, so they ask first even with Auto-approve on, unless this is checked."
+	_auto_dangerous.toggled.connect(func(_on: bool) -> void: _sync_allow_all())
+	_row(grid, "Commands", _auto_dangerous)
 	_style = OptionButton.new()
 	_style.add_item("Concise: short, straight to the point")
 	_style.add_item("Detailed: explains steps and changes")
@@ -276,6 +282,7 @@ func _load_global() -> void:
 	_effort.select(maxi(0, Settings.EFFORTS.find(str(Settings.get_value("anthropic/effort")))))
 	_fallback.button_pressed = bool(Settings.get_value("anthropic/refusal_fallback"))
 	_auto_approve.button_pressed = bool(Settings.get_value("auto_approve"))
+	_auto_dangerous.button_pressed = bool(Settings.get_value("auto_approve_dangerous"))
 	_style.select(maxi(0, Settings.RESPONSE_STYLES.find(str(Settings.get_value("response_style")))))
 	_web.button_pressed = bool(Settings.get_value("web_access"))
 	_allow_push.button_pressed = bool(Settings.get_value("git/allow_push"))
@@ -357,6 +364,7 @@ func _save() -> void:
 	Settings.set_value("anthropic/effort", _effort.get_item_text(_effort.selected))
 	Settings.set_value("anthropic/refusal_fallback", _fallback.button_pressed)
 	Settings.set_value("auto_approve", _auto_approve.button_pressed)
+	Settings.set_value("auto_approve_dangerous", _auto_dangerous.button_pressed)
 	Settings.set_value("response_style", Settings.RESPONSE_STYLES[_style.selected])
 	Settings.set_value("web_access", _web.button_pressed)
 	Settings.set_value("git/allow_push", _allow_push.button_pressed)
@@ -543,6 +551,7 @@ func _on_allow_all_toggled(on: bool) -> void:
 		return
 	_syncing = true
 	_auto_approve.button_pressed = on
+	_auto_dangerous.button_pressed = on
 	_web.button_pressed = true if on else bool(Settings.DEFAULTS["web_access"])
 	_allow_push.button_pressed = on
 	_require_approval.button_pressed = false if on else bool(Settings.DEFAULTS["bridge/require_approval"])
@@ -554,6 +563,6 @@ func _sync_allow_all() -> void:
 	if _syncing or _allow_all == null:
 		return
 	_syncing = true
-	_allow_all.button_pressed = _auto_approve.button_pressed and _web.button_pressed \
+	_allow_all.button_pressed = _auto_approve.button_pressed and _auto_dangerous.button_pressed and _web.button_pressed \
 		and _allow_push.button_pressed and not _require_approval.button_pressed
 	_syncing = false

@@ -29,6 +29,118 @@ func _tool(tool_name: String, kind: String, description: String, properties: Dic
 	return ToolBase.new(tool_name, kind, description, schema, method)
 
 
+## Marks a tool as dangerous (asks even with Auto-approve on).
+static func dangerous(tool: RefCounted) -> RefCounted:
+	tool.dangerous = true
+	return tool
+
+
+# ---------------------------------------------------------------- undoable file operations
+
+## Captures the current bytes of each path (null = file does not exist).
+static func snapshot(paths: Array) -> Dictionary:
+	var out := {}
+	for p in paths:
+		var path := str(p)
+		out[path] = FileAccess.get_file_as_bytes(path) if FileAccess.file_exists(path) else null
+	return out
+
+
+## Registers an undo action for a file operation that has already been done: `before` is a
+## snapshot taken before it; the current state becomes the redo state.
+func record_files(action: String, before: Dictionary) -> void:
+	var after := snapshot(before.keys())
+	var ur := undo_redo()
+	ur.create_action("GodotPilot: " + action)
+	ur.add_do_method(self, "_restore_files", after)
+	ur.add_undo_method(self, "_restore_files", before)
+	ur.commit_action(false)
+
+
+## Undo/redo target: writes or deletes files so they match `state`, then tells the editor.
+func _restore_files(state: Dictionary) -> void:
+	for p: String in state:
+		var bytes: Variant = state[p]
+		if bytes == null:
+			if FileAccess.file_exists(p):
+				DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+		else:
+			DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(p.get_base_dir()))
+			var f := FileAccess.open(p, FileAccess.WRITE)
+			if f != null:
+				f.store_buffer(bytes)
+				f.close()
+		if ResourceLoader.has_cached(p) and FileAccess.file_exists(p):
+			ResourceLoader.load(p, "", ResourceLoader.CACHE_MODE_REPLACE)
+	request_scan()
+
+
+# ---------------------------------------------------------------- processes
+
+## Runs a Godot subprocess on this project (headless) and waits without blocking the editor.
+## Output goes to a log file, so no pipes or threads are involved. Returns { code, output }.
+func run_godot(args: Array, timeout_ms: int) -> Dictionary:
+	var log_path := OS.get_cache_dir().path_join("godot_pilot/run_%d.log" % Time.get_ticks_usec())
+	DirAccess.make_dir_recursive_absolute(log_path.get_base_dir())
+	var cli := PackedStringArray(["--headless", "--path", ProjectSettings.globalize_path("res://"), "--log-file", log_path])
+	cli.append_array(PackedStringArray(args))
+	return await _wait_process(OS.create_process(OS.get_executable_path(), cli, false), log_path, timeout_ms)
+
+
+## Runs a shell command in the project folder (cmd on Windows, sh elsewhere) via a temporary
+## script file whose output is redirected to a log file. Returns { code, output }.
+func run_shell(command: String, timeout_ms: int) -> Dictionary:
+	var dir := OS.get_cache_dir().path_join("godot_pilot")
+	DirAccess.make_dir_recursive_absolute(dir)
+	var stamp := Time.get_ticks_usec()
+	var log_path := dir.path_join("shell_%d.log" % stamp)
+	var root := ProjectSettings.globalize_path("res://")
+	var script_path: String
+	var pid: int
+	if OS.get_name() == "Windows":
+		script_path = dir.path_join("shell_%d.bat" % stamp)
+		var bat := "@echo off\r\ncd /d \"%s\"\r\n(\r\n%s\r\n) > \"%s\" 2>&1\r\nexit /b %%ERRORLEVEL%%\r\n" % [root.replace("/", "\\"), command, log_path.replace("/", "\\")]
+		var f := FileAccess.open(script_path, FileAccess.WRITE)
+		f.store_string(bat)
+		f.close()
+		pid = OS.create_process("cmd.exe", PackedStringArray(["/c", script_path.replace("/", "\\")]), false)
+	else:
+		script_path = dir.path_join("shell_%d.sh" % stamp)
+		var sh := "cd '%s' || exit 1\n{\n%s\n} > '%s' 2>&1\n" % [root.replace("'", "'\\''"), command, log_path.replace("'", "'\\''")]
+		var f2 := FileAccess.open(script_path, FileAccess.WRITE)
+		f2.store_string(sh)
+		f2.close()
+		pid = OS.create_process("/bin/sh", PackedStringArray([script_path]), false)
+	var r: Dictionary = await _wait_process(pid, log_path, timeout_ms)
+	DirAccess.remove_absolute(script_path)
+	return r
+
+
+func _wait_process(pid: int, log_path: String, timeout_ms: int) -> Dictionary:
+	if pid <= 0:
+		return {"code": -1, "output": "Could not start the process.", "timed_out": false}
+	var tree := plugin.get_tree()
+	var deadline := Time.get_ticks_msec() + timeout_ms
+	var timed_out := false
+	while OS.is_process_running(pid):
+		if Time.get_ticks_msec() > deadline:
+			OS.kill(pid)
+			timed_out = true
+			break
+		await tree.process_frame
+	var code := int(OS.call("get_process_exit_code", pid)) if OS.has_method("get_process_exit_code") else 0
+	var text := FileAccess.get_file_as_string(log_path).replace("\r", "") if FileAccess.file_exists(log_path) else ""
+	DirAccess.remove_absolute(log_path)
+	return {"code": -1 if timed_out else code, "output": text, "timed_out": timed_out}
+
+
+## Last `max_chars` characters of a long output, with a note if trimmed.
+static func tail_text(text: String, max_chars: int = 6000) -> String:
+	if text.length() <= max_chars:
+		return text
+	return "... (%d earlier characters)\n" % (text.length() - max_chars) + text.right(max_chars)
+
+
 static func s_str(description: String) -> Dictionary:
 	return {"type": "string", "description": description}
 
