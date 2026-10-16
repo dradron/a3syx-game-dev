@@ -59,18 +59,117 @@ func clear_messages() -> void:
 	_working = null
 
 
-## Tool rows sit indented under the reply text they belong to, like child bullets.
-const TOOL_INDENT := 14.0
+# ---------------------------------------------------------------- timeline
+# Like the Claude Code panel in VS Code: the agent's side of the chat hangs off a thin
+# vertical line with a dot per step (text, tool call, notice). Dot colours show tool status.
+
+## Width of the timeline gutter on the left (unscaled px); the dots sit in its middle.
+const GUTTER := 22.0
+const DOT_X := 9.0
+const TL_LINE := Color(1, 1, 1, 0.1)
+const TL_TEXT := Color(0.7, 0.72, 0.78)
+const TL_DIM := Color(0.5, 0.52, 0.58)
+const TL_STATUS := {
+	"done": Color(0.38, 0.78, 0.52), "failed": Color(0.95, 0.45, 0.45),
+	"running": Color(0.5, 0.72, 1.0), "awaiting approval": Color(1.0, 0.7, 0.3),
+	"rejected": Color(0.55, 0.58, 0.65), "pending": Color(0.55, 0.58, 0.65),
+}
 
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_SORT_CHILDREN:
-		# Runs after VBoxContainer has laid the rows out; shift the tool rows right.
-		var indent := TOOL_INDENT * _scale
+		# Runs after VBoxContainer has laid the rows out: the agent's items move right of the
+		# timeline gutter; top-level tool rows show their status as the timeline dot instead.
+		var gutter := GUTTER * _scale
 		for c in get_children():
-			if (c is ToolCard or c is ToolGroup) and (c as Control).visible:
-				var cc := c as Control
-				fit_child_in_rect(cc, Rect2(indent, cc.position.y, maxf(0.0, size.x - indent), cc.size.y))
+			var cc := c as Control
+			if cc == null or not cc.visible or c is UserBubble or c is WorkingRow:
+				continue
+			if c is ToolCard or c is ToolGroup:
+				c.status_label.visible = false
+			fit_child_in_rect(cc, Rect2(gutter, cc.position.y, maxf(0.0, size.x - gutter), cc.size.y))
+		queue_redraw()
+
+
+func _process(_delta: float) -> void:
+	queue_redraw()  # only while a running tool's dot pulses (see _draw)
+
+
+## {y, color} for an item's timeline dot (y relative to the item), or {} for no dot.
+func _tl_info(c: Control) -> Dictionary:
+	if c is UserBubble or c is WorkingRow:
+		return {}
+	if c is ToolCard or c is ToolGroup:
+		var h: Control = c.header
+		var st: String = c.status_label.state
+		return {"y": h.global_position.y - c.global_position.y + float(h.call("first_line_center")), "color": TL_STATUS.get(st, TL_TEXT), "state": st}
+	var color: Color = c.get_meta("tl_color", TL_TEXT)
+	# Centre on the first line of the first text in the item.
+	var text_node: Control = c if (c is RichTextLabel or c is Label) else null
+	if text_node == null:
+		for k in c.find_children("*", "RichTextLabel", true, false) + c.find_children("*", "Label", true, false):
+			if (k as Control).is_visible_in_tree():
+				text_node = k
+				break
+	if text_node == null:
+		return {"y": 10.0 * _scale, "color": color}
+	var font: Font
+	var fs: int
+	if text_node is RichTextLabel:
+		font = text_node.get_theme_font("normal_font")
+		fs = text_node.get_theme_font_size("normal_font_size")
+	else:
+		font = text_node.get_theme_font("font")
+		fs = text_node.get_theme_font_size("font_size")
+	return {"y": text_node.global_position.y - c.global_position.y + font.get_ascent(fs) - 0.35 * fs, "color": color}
+
+
+func _draw() -> void:
+	var x := roundf(DOT_X * _scale) + 0.5
+	var r := 3.5 * _scale
+	var prev_y := -1.0
+	var animating := false
+	for c in get_children():
+		var cc := c as Control
+		if cc == null or not cc.visible:
+			continue
+		if c is UserBubble:
+			prev_y = -1.0  # the line restarts after each of the user's messages
+			continue
+		var y: float
+		if c is WorkingRow:
+			y = cc.position.y + cc.size.y * 0.5
+		else:
+			var info := _tl_info(cc)
+			if info.is_empty():
+				continue
+			y = roundf(cc.position.y + float(info.y))
+			var col: Color = info.color
+			if str(info.get("state", "")) == "running":
+				animating = true
+				col.a = 0.45 + 0.55 * absf(sin(Time.get_ticks_msec() / 300.0))
+			if prev_y >= 0.0:
+				draw_line(Vector2(x, prev_y + r + 3.0 * _scale), Vector2(x, y - r - 3.0 * _scale), TL_LINE, 1.0)
+			if Engine.get_version_info().hex >= 0x040400:
+				call("draw_circle", Vector2(x, y), r, col, true, -1.0, true)
+			else:
+				draw_circle(Vector2(x, y), r, col)
+			prev_y = y
+			continue
+		if prev_y >= 0.0:
+			draw_line(Vector2(x, prev_y + r + 3.0 * _scale), Vector2(x, y - 8.0 * _scale), TL_LINE, 1.0)
+	set_process(animating)
+
+
+## "Thought for 4s": how long the model thought before answering or acting.
+func add_thought(seconds: float) -> void:
+	var l := Label.new()
+	l.text = "Thought for %ds" % maxi(1, int(round(seconds)))
+	l.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
+	l.add_theme_font_size_override("font_size", int(13 * _scale))
+	l.add_theme_color_override("font_color", TL_DIM)
+	l.set_meta("tl_color", TL_DIM)
+	_append(l)
 
 
 func _append(node: Control) -> void:
@@ -96,18 +195,11 @@ func set_working(on: bool, text: String = "Working…") -> void:
 ## A small line under the agent's last reply: "✓ Done in 1m 23s · 3.2k tokens".
 func add_run_summary(text: String, ok: bool) -> void:
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", int(6 * _scale))
-	var mark := Label.new()
-	mark.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
-	mark.custom_minimum_size.x = 10 * _scale
-	mark.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	mark.text = "✓" if ok else "■"
-	mark.add_theme_font_size_override("font_size", int(11 * _scale))
-	mark.add_theme_color_override("font_color", Color(0.45, 0.8, 0.55) if ok else Color(0.85, 0.6, 0.45))
-	row.add_child(mark)
+	row.set_meta("tl_color", TL_STATUS.done if ok else Color(0.85, 0.6, 0.45))
 	var l := Label.new()
 	l.text = text
-	l.add_theme_font_size_override("font_size", int(11 * _scale))
+	l.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
+	l.add_theme_font_size_override("font_size", int(12 * _scale))
 	l.add_theme_color_override("font_color", MUTED)
 	row.add_child(l)
 	_append(row)
@@ -136,6 +228,7 @@ func add_assistant() -> AssistantBubble:
 func add_notice(text: String, is_error: bool = false) -> void:
 	var label := Widgets.rich(("[color=#ff8a8a]%s[/color]" if is_error else "[color=#9aa3b2]%s[/color]") % escape_bbcode(text), _scale)
 	label.add_theme_font_size_override("normal_font_size", int(12 * _scale))
+	label.set_meta("tl_color", TL_STATUS.failed if is_error else TL_DIM)
 	_append(label)
 
 
@@ -144,6 +237,7 @@ func add_notice(text: String, is_error: bool = false) -> void:
 func add_action_notice(text: String, button_text: String, action: Callable, is_error: bool = false) -> Control:
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", int(4 * _scale))
+	box.set_meta("tl_color", TL_STATUS.failed if is_error else TL_DIM)
 	var label := Widgets.rich(("[color=#ff8a8a]%s[/color]" if is_error else "[color=#9aa3b2]%s[/color]") % escape_bbcode(text), _scale)
 	label.add_theme_font_size_override("normal_font_size", int(12 * _scale))
 	box.add_child(label)
@@ -180,6 +274,7 @@ func add_action_notice(text: String, button_text: String, action: Callable, is_e
 func add_tool_card(call_id: String, tool_name: String, source: String = "chat") -> ToolCard:
 	var card := ToolCard.new()
 	card.setup(call_id, tool_name, source, _scale)
+	card.status_changed.connect(func(_st: String) -> void: queue_redraw())
 	var last := _last_visible_child()
 	if last is ToolGroup:
 		(last as ToolGroup).add_card(card)
@@ -541,8 +636,10 @@ class ToolCard:
 		body = PanelContainer.new()
 		body.visible = false
 		var sb := StyleBoxFlat.new()
-		sb.bg_color = Color(0, 0, 0, 0.28)
-		sb.set_corner_radius_all(int(8 * scale))
+		sb.bg_color = Color(0, 0, 0, 0.25)
+		sb.border_color = Color(1, 1, 1, 0.08)
+		sb.set_border_width_all(1)
+		sb.set_corner_radius_all(int(6 * scale))
 		sb.set_content_margin_all(8 * scale)
 		sb.content_margin_left = 10 * scale
 		body.add_theme_stylebox_override("panel", sb)
@@ -596,10 +693,15 @@ class ToolCard:
 		status_label.align_to(header)
 
 	func set_arguments(p_args: Variant) -> void:
-		var s := JSON.stringify(p_args, "  ")
+		# IN: the command for shell tools, otherwise the arguments as compact JSON.
+		var s: String
+		if typeof(p_args) == TYPE_DICTIONARY and (p_args as Dictionary).has("command"):
+			s = str(p_args.command)
+		else:
+			s = JSON.stringify(p_args)
 		if s.length() > ARG_PREVIEW_CHARS:
 			s = s.left(ARG_PREVIEW_CHARS) + "\n…"
-		args_label.text = "[color=#8e97a8]Arguments[/color]\n[code]%s[/code]" % s.replace("[", "[lb]")
+		args_label.text = "[color=#7d8590]IN [/color]  [code]%s[/code]" % s.replace("[", "[lb]")
 		if typeof(p_args) == TYPE_DICTIONARY:
 			args = p_args
 			for key in ["path", "node_path", "scene_path", "dir", "glob", "type", "class_name", "name", "target"]:
@@ -628,7 +730,7 @@ class ToolCard:
 			text = str(r.get("error", ""))
 		if text.length() > RESULT_PREVIEW_CHARS:
 			text = text.left(RESULT_PREVIEW_CHARS) + "\n…"
-		result_label.text = "[color=#8e97a8]%s[/color]\n[code]%s[/code]" % ["Result" if ok else "Error", text.replace("[", "[lb]")]
+		result_label.text = "[color=%s]OUT[/color]  [code]%s[/code]" % ["#7d8590" if ok else "#ff8a8a", text.replace("[", "[lb]")]
 		result_label.visible = true
 		var images: Array = r.get("images", [])
 		if not images.is_empty():
@@ -668,7 +770,7 @@ class ToolCard:
 	func _refresh_header() -> void:
 		var origin := "MCP · " if source == "mcp" else ""
 		var arrow := "  ⌄" if body.visible else "  ›"
-		header.text = "%s%s%s" % [origin, describe(), arrow]
+		header.text = "%s%s%s" % [origin, ToolText.describe_bbcode(tool_name, args, _status), arrow]
 		header.tooltip_text = "%s (%s). Click to show the arguments and result." % [tool_name, _status]
 
 	## The call in plain words for its status, e.g. "Editing hud.gd".
@@ -684,13 +786,19 @@ class ToolCard:
 class RowHeader:
 	extends PanelContainer
 	signal pressed()
-	var label: Label
+	var label: RichTextLabel
 	var s := 1.0
+	var _plain := ""
+	static var _tag_re: RegEx = null
+	## BBCode in, plain text out (the plain text is what tests and tooltips read).
 	var text: String:
 		get:
-			return label.text
+			return _plain
 		set(v):
 			label.text = v
+			if _tag_re == null:
+				_tag_re = RegEx.create_from_string("\\[(?!lb\\])[^\\]]*\\]")
+			_plain = _tag_re.sub(v, "", true).replace("[lb]", "[")
 
 	func setup(scale: float) -> void:
 		s = scale
@@ -701,16 +809,22 @@ class RowHeader:
 		pad.content_margin_top = 1 * scale
 		pad.content_margin_bottom = 1 * scale
 		add_theme_stylebox_override("panel", pad)
-		label = Label.new()
+		label = RichTextLabel.new()
+		label.bbcode_enabled = true
+		label.fit_content = true
+		label.scroll_active = false
+		label.selection_enabled = false
 		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		label.add_theme_stylebox_override("normal", StyleBoxEmpty.new())  # no theme padding
-		label.add_theme_constant_override("line_spacing", int(1 * scale))
-		label.add_theme_font_size_override("font_size", int(13 * scale))
-		label.add_theme_color_override("font_color", MUTED)
+		label.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
+		label.add_theme_constant_override("line_separation", int(2 * scale))
+		for key in ["normal_font_size", "bold_font_size", "italics_font_size", "bold_italics_font_size"]:
+			label.add_theme_font_size_override(key, int(13 * scale))
+		label.add_theme_font_size_override("mono_font_size", int(12 * scale))
+		label.add_theme_color_override("default_color", MUTED)
 		add_child(label)
-		mouse_entered.connect(func() -> void: label.add_theme_color_override("font_color", TEXT_COLOR))
-		mouse_exited.connect(func() -> void: label.add_theme_color_override("font_color", MUTED))
+		mouse_entered.connect(func() -> void: label.add_theme_color_override("default_color", TEXT_COLOR))
+		mouse_exited.connect(func() -> void: label.add_theme_color_override("default_color", MUTED))
 
 	func _gui_input(event: InputEvent) -> void:
 		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
@@ -719,8 +833,8 @@ class RowHeader:
 
 	## Distance from the top of this header to the visual middle of its first line of text.
 	func first_line_center() -> float:
-		var font := label.get_theme_font("font")
-		var fs := label.get_theme_font_size("font_size")
+		var font := label.get_theme_font("normal_font")
+		var fs := label.get_theme_font_size("normal_font_size")
 		var top := get_theme_stylebox("panel").get_margin(SIDE_TOP)
 		return top + label.position.y + font.get_ascent(fs) - 0.35 * fs
 
@@ -951,6 +1065,24 @@ class ToolText:
 		elif obj != "":
 			text += " " + obj
 		return _fail_or(t, text, status)
+
+	## describe() with the verb in bold and the target (file, node, command) in blue.
+	static func describe_bbcode(tool: String, args: Dictionary, status: String) -> String:
+		var plain := describe(tool, args, status)
+		var target := str(parts(tool, args).target)
+		var lead_words := 2 if plain.begins_with("Couldn't ") or plain.begins_with("Skipped: ") else 1
+		var words := plain.split(" ", true, lead_words)
+		var lead := " ".join(words.slice(0, lead_words))
+		var rest := words[lead_words] if words.size() > lead_words else ""
+		var out := "[color=#e6e8ee][b]%s[/b][/color]" % Markdown.escape_bbcode(lead)
+		if rest == "":
+			return out
+		var esc_rest := Markdown.escape_bbcode(rest)
+		var esc_target := Markdown.escape_bbcode(target)
+		if target != "" and esc_rest.contains(esc_target):
+			var i := esc_rest.rfind(esc_target)
+			esc_rest = esc_rest.substr(0, i) + "[color=#79b8ff]" + esc_target + "[/color]" + esc_rest.substr(i + esc_target.length())
+		return out + " " + esc_rest
 
 	static func _fail_or(t: int, text: String, status: String) -> String:
 		if status == "failed":
@@ -1184,22 +1316,23 @@ class ToolGroup:
 
 class WorkingRow:
 	extends HBoxContainer
-	var _spin: StatusIcon
+	var _star: Star
 	var _label: Label
 	var _meta: Label  # elapsed time and tokens, dimmer, after the phase
 
 	func setup(scale: float) -> void:
-		add_theme_constant_override("separation", int(4 * scale))
-		_spin = StatusIcon.new()
-		_spin.setup(scale)
-		_spin.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		_spin.set_state("running")
-		add_child(_spin)
+		add_theme_constant_override("separation", 0)
+		_star = Star.new()
+		_star.s = scale
+		_star.custom_minimum_size = Vector2(GUTTER, 18) * scale
+		add_child(_star)
 		_label = Label.new()
-		_label.add_theme_font_size_override("font_size", int(12 * scale))
-		_label.add_theme_color_override("font_color", MUTED)
+		_label.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
+		_label.add_theme_font_size_override("font_size", int(13 * scale))
+		_label.add_theme_color_override("font_color", Color(0.85, 0.6, 0.5))
 		add_child(_label)
 		_meta = Label.new()
+		_meta.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
 		_meta.add_theme_font_size_override("font_size", int(11 * scale))
 		_meta.add_theme_color_override("font_color", Color(MUTED, MUTED.a * 0.7))
 		add_child(_meta)
@@ -1209,6 +1342,26 @@ class WorkingRow:
 
 	func set_meta_text(t: String) -> void:
 		_meta.text = ("  ·  " + t) if t != "" else ""
+
+
+## Coral asterisk that turns and breathes while the agent works.
+class Star:
+	extends Control
+	const CORAL := Color(0.86, 0.47, 0.34)
+	var s := 1.0
+
+	func _process(_delta: float) -> void:
+		queue_redraw()
+
+	func _draw() -> void:
+		var c := Vector2(roundf(DOT_X * s) + 0.5, size.y * 0.5)
+		var t := Time.get_ticks_msec() / 1000.0
+		var r := (4.5 + 0.8 * sin(t * 3.0)) * s
+		var a := t * 1.2
+		var w := maxf(1.5, 1.6 * s)
+		for i in 3:
+			var d := Vector2(cos(a + i * PI / 3.0), sin(a + i * PI / 3.0)) * r
+			draw_line(c - d, c + d, CORAL, w, true)
 
 
 ## Shared widget helpers (inner classes cannot call the outer script's static functions).

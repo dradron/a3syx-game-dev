@@ -97,7 +97,7 @@ func _ready() -> void:
 	agent.plugin = plugin
 	agent.turn_started.connect(_on_turn_started)
 	agent.text_delta.connect(_on_text_delta)
-	agent.thinking.connect(func() -> void: _set_phase("thinking"))
+	agent.thinking.connect(_on_thinking)
 	agent.tool_call_streaming.connect(_on_tool_streaming)
 	agent.tool_call_ready.connect(_on_tool_ready)
 	agent.tool_call_result.connect(_on_tool_result)
@@ -533,7 +533,9 @@ func _update_usage() -> void:
 # ---------------------------------------------------------------- running indicator
 
 func _start_activity() -> void:
-	_messages.set_working(true, "Thinking…")
+	_whimsy = WHIMSY[randi() % WHIMSY.size()]
+	_think_started = 0
+	_messages.set_working(true, _whimsy)
 	_run_started = Time.get_ticks_msec()
 	_run_tokens = 0
 	_run_tokens_estimated = true
@@ -570,9 +572,10 @@ func _process(_delta: float) -> void:
 	if _run_tokens > 0:
 		meta += "  ↓ %s%s tokens" % ["~" if _run_tokens_estimated else "", _format_count(_run_tokens)]
 	# One activity indicator: the working row in the transcript (the status line stays hidden).
-	_footer.text = _phase_label(_phase)
+	var label := _whimsy if _phase == "thinking" else _phase_label(_phase)
+	_footer.text = label
 	_status_meta.text = meta
-	_messages.set_working_text(_phase_label(_phase), meta)
+	_messages.set_working_text(label, meta)
 
 
 ## Short status phrase that fits a narrow dock; the detail goes in the tooltip.
@@ -1236,7 +1239,31 @@ func _on_turn_started() -> void:
 	_scroll_to_end()
 
 
+## When the model starts thinking (Anthropic / Claude Code thinking blocks).
+var _think_started := 0
+## Playful word shown while thinking, picked per run (like the Claude Code panel).
+var _whimsy := "Thinking…"
+const WHIMSY := ["Thinking…", "Pondering…", "Tinkering…", "Cerebrating…", "Musing…", "Crafting…", "Puzzling…", "Brewing…", "Noodling…", "Scheming…"]
+
+
+func _on_thinking() -> void:
+	_set_phase("thinking")
+	if _think_started == 0:
+		_think_started = Time.get_ticks_msec()
+
+
+## Adds "Thought for Ns" once the model stops thinking and starts answering or acting.
+func _close_thought() -> void:
+	if _think_started == 0:
+		return
+	var secs := (Time.get_ticks_msec() - _think_started) / 1000.0
+	_think_started = 0
+	if secs >= 1.0:
+		_messages.add_thought(secs)
+
+
 func _on_text_delta(t: String) -> void:
+	_close_thought()
 	_set_phase("writing")
 	if _bubble == null:
 		_bubble = _messages.add_assistant()
@@ -1260,6 +1287,7 @@ func _on_tool_streaming(id: String, tool_name: String) -> void:
 
 
 func _on_tool_ready(call: Dictionary) -> void:
+	_close_thought()
 	var card := _card(str(call.id), str(call.name))
 	card.set_arguments(call.get("input", {}))
 	if card.get_status() == "pending":
