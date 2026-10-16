@@ -45,7 +45,7 @@ var _spinner: Label
 var _status_meta: Label
 var _tip: Label
 var _attach_row: HFlowContainer
-var _plus_btn: MenuButton
+var _plus_btn: PlusButton
 var _usage_ring: Control
 var _usage_label: Label
 var _run_started := 0
@@ -171,21 +171,22 @@ func _build_ui() -> void:
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.add_theme_color_override("font_color", Color(0.78, 0.82, 0.9))
 	top.add_child(title)
-	_new_btn = _icon_button("Add", "+", "New chat")
-	_new_btn.flat = true
+	var icon_size := Vector2(28, 28) * _scale
+	_new_btn = IconButton.new("plus")
+	_new_btn.tooltip_text = "New chat"
+	_new_btn.custom_minimum_size = icon_size
 	_new_btn.pressed.connect(_on_new_chat_pressed)
 	top.add_child(_new_btn)
-	_history_btn = MenuButton.new()
-	_history_btn.icon = _icon("History")
-	if _history_btn.icon == null:
-		_history_btn.text = "History"
+	_history_btn = HistoryButton.new()
 	_history_btn.tooltip_text = "Previous chats in this project"
+	_history_btn.custom_minimum_size = icon_size
 	_history_btn.about_to_popup.connect(_fill_history_menu)
 	_history_btn.get_popup().id_pressed.connect(_on_history_chosen)
+	_history_btn.get_popup().popup_hide.connect(_history_btn.queue_redraw)
 	top.add_child(_history_btn)
-	_settings_btn = GearButton.new()
+	_settings_btn = IconButton.new("gear")
 	_settings_btn.tooltip_text = "Settings"
-	_settings_btn.custom_minimum_size = Vector2(28, 28) * _scale
+	_settings_btn.custom_minimum_size = icon_size
 	_settings_btn.pressed.connect(func() -> void: _settings_dialog.open())
 	top.add_child(_settings_btn)
 
@@ -330,15 +331,6 @@ func _build_ui() -> void:
 	_update_send_button()
 	_update_placeholder()
 	_update_footer()
-
-
-func _icon_button(icon_name: String, fallback: String, tip: String) -> Button:
-	var b := Button.new()
-	b.icon = _icon(icon_name)
-	if b.icon == null:
-		b.text = fallback
-	b.tooltip_text = tip
-	return b
 
 
 func _update_send_button() -> void:
@@ -672,53 +664,156 @@ static func _texture_from_base64(data: String) -> Texture2D:
 
 
 ## Settings button: a gear drawn by hand (Godot has no stock gear icon on every version).
-class GearButton:
-	extends Button
+## Shared drawing for the top bar icons.
+class TopIcons:
+	## Draws the top bar icons (new chat "+", history clock, settings gear) with one stroke style,
+	## size and colour so they match exactly whatever the editor theme's icons look like.
+	static func draw(ci: CanvasItem, kind: String, area: Vector2, hot: bool) -> void:
+		var d := minf(area.x, area.y)
+		var c := area * 0.5
+		if hot:
+			ci.draw_circle(c, d * 0.5, Color(1, 1, 1, 0.1))
+		var ink := Color(1, 1, 1, 0.9 if hot else 0.72)
+		var w := maxf(1.5, d * 0.07)
+		match kind:
+			"plus":
+				var arm := d * 0.24
+				ci.draw_line(c - Vector2(arm, 0), c + Vector2(arm, 0), ink, w, true)
+				ci.draw_line(c - Vector2(0, arm), c + Vector2(0, arm), ink, w, true)
+			"history":
+				# A clock face whose rim is an arrow turning back (counter-clockwise).
+				var r := d * 0.3
+				var a0 := -PI * 0.8
+				ci.draw_arc(c, r, a0, a0 + TAU * 0.8, 40, ink, w, true)
+				# Chevron arrowhead at the open end, pointing back along the rim.
+				var p := c + Vector2(cos(a0), sin(a0)) * r
+				var back := Vector2(-sin(a0), cos(a0))  # along the rim, away from the tip
+				var radial := Vector2(cos(a0), sin(a0))
+				var h := d * 0.12
+				ci.draw_polyline(PackedVector2Array([p + back * h + radial * h, p, p + back * h - radial * h]), ink, w, true)
+				ci.draw_line(c, c + Vector2(0, -r * 0.55), ink, w, true)
+				ci.draw_line(c, c + Vector2(r * 0.4, r * 0.3), ink, w, true)
+			"gear":
+				var teeth := 8
+				var r_out := d * 0.32
+				var r_in := d * 0.24
+				var pts := PackedVector2Array()
+				for i in teeth * 4:
+					# Each tooth: two points on the outer radius, two on the inner one.
+					var a := TAU * float(i) / float(teeth * 4) - PI / 2.0
+					var r := r_out if (i % 4) in [0, 1] else r_in
+					pts.append(c + Vector2(cos(a), sin(a)) * r)
+				pts.append(pts[0])
+				ci.draw_polyline(pts, ink, w, true)
+				ci.draw_arc(c, d * 0.1, 0.0, TAU, 24, ink, w, true)
 
-	func _init() -> void:
-		flat = true
+
+	static func flat_styles(b: BaseButton) -> void:
 		for state in ["normal", "hover", "pressed", "disabled", "focus", "hover_pressed"]:
-			add_theme_stylebox_override(state, StyleBoxEmpty.new())
-		mouse_entered.connect(queue_redraw)
-		mouse_exited.connect(queue_redraw)
+			b.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+		b.focus_mode = Control.FOCUS_NONE
+		b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		b.mouse_entered.connect(b.queue_redraw)
+		b.mouse_exited.connect(b.queue_redraw)
+
+
+## Hand-drawn top bar button ("plus" or "gear").
+class IconButton:
+	extends Button
+	var kind := "gear"
+
+	func _init(p_kind: String = "gear") -> void:
+		kind = p_kind
+		flat = true
+		text = ""
+		TopIcons.flat_styles(self)
 
 	func _draw() -> void:
-		var d := minf(size.x, size.y)
-		var c := size * 0.5
-		if is_hovered():
-			draw_circle(c, d * 0.5, Color(1, 1, 1, 0.1))
-		var ink := Color(1, 1, 1, 0.9 if is_hovered() else 0.72)
-		var teeth := 8
-		var r_out := d * 0.34
-		var r_in := d * 0.25
-		var pts := PackedVector2Array()
-		for i in teeth * 4:
-			# Each tooth: two points on the outer radius, two on the inner one.
-			var a := TAU * float(i) / float(teeth * 4) - PI / 2.0
-			var r := r_out if (i % 4) in [0, 1] else r_in
-			pts.append(c + Vector2(cos(a), sin(a)) * r)
-		pts.append(pts[0])
-		var w := maxf(1.5, d * 0.07)
-		draw_polyline(pts, ink, w, true)
-		draw_arc(c, d * 0.11, 0.0, TAU, 24, ink, w, true)
+		TopIcons.draw(self, kind, size, is_hovered() and not disabled)
 
 
-## "+" menu button drawn by hand so the plus is exactly centred (a font glyph sits off-centre).
-class PlusButton:
+## The history button keeps its dropdown list of previous chats.
+class HistoryButton:
 	extends MenuButton
 
 	func _init() -> void:
 		flat = true
 		text = ""
+		TopIcons.flat_styles(self)
+
+	func _draw() -> void:
+		TopIcons.draw(self, "history", size, (is_hovered() or get_popup().visible) and not disabled)
+
+
+## "+" menu button drawn by hand so the plus is exactly centred (a font glyph sits off-centre).
+## Its items live in a PopupMenu (never shown) so the dock can use the familiar PopupMenu API;
+## they are displayed in the same arrow popover as the model picker.
+class PlusButton:
+	extends Button
+
+	var _menu := PopupMenu.new()
+	var _popover: ModelPicker.Popover = null
+
+	func _init() -> void:
+		flat = true
+		text = ""
+		focus_mode = Control.FOCUS_NONE
 		for state in ["normal", "hover", "pressed", "disabled", "focus", "hover_pressed"]:
 			add_theme_stylebox_override(state, StyleBoxEmpty.new())
 		mouse_entered.connect(queue_redraw)
 		mouse_exited.connect(queue_redraw)
+		pressed.connect(_toggle)
+
+	func get_popup() -> PopupMenu:
+		return _menu
+
+	func _exit_tree() -> void:
+		_close()
+
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_PREDELETE and is_instance_valid(_menu):
+			_menu.free()
+
+	func _toggle() -> void:
+		if _popover != null:
+			_close()
+			return
+		var items: Array = []
+		for i in _menu.item_count:
+			items.append({
+				"text": _menu.get_item_text(i),
+				"separator": _menu.is_item_separator(i),
+				"disabled": _menu.is_item_disabled(i) or _menu.is_item_separator(i),
+				"checked": _menu.is_item_checkable(i) and _menu.is_item_checked(i),
+				"tooltip": _menu.get_item_tooltip(i),
+			})
+		var s := EditorInterface.get_editor_scale()
+		_popover = ModelPicker.Popover.new()
+		_popover.setup(self, items, -1, s)
+		_popover.chosen.connect(_on_chosen)
+		_popover.dismissed.connect(_close)
+		EditorInterface.get_base_control().add_child(_popover)
+		_popover.place()
+		queue_redraw()
+
+	func _on_chosen(index: int) -> void:
+		var checkable := _menu.is_item_checkable(index)
+		if not checkable:
+			_close()
+		_menu.id_pressed.emit(_menu.get_item_id(index))
+		if checkable and _popover != null:
+			_popover.set_marked(index, _menu.is_item_checked(index))
+
+	func _close() -> void:
+		if _popover != null and is_instance_valid(_popover):
+			_popover.queue_free()
+		_popover = null
+		queue_redraw()
 
 	func _draw() -> void:
 		var d := minf(size.x, size.y)
 		var c := size * 0.5
-		if is_hovered() or get_popup().visible:
+		if is_hovered() or _popover != null:
 			draw_circle(c, d * 0.5, Color(1, 1, 1, 0.1))
 		var arm := d * 0.22
 		var w := maxf(1.5, d * 0.07)

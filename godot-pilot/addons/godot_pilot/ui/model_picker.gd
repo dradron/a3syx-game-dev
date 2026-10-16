@@ -111,7 +111,9 @@ func is_open() -> bool:
 	return _popover != null
 
 
-## The floating list: a rounded panel with a downward arrow pointing at the picker button.
+## The floating list: a rounded panel with an arrow pointing at the button that opened it.
+## Also used by the chat dock's + menu. Items: {text, disabled, separator} plus optional
+## {checked, tooltip}; a ✓ marks the selected or checked rows.
 class Popover:
 	extends Control
 	signal chosen(index: int)
@@ -120,6 +122,7 @@ class Popover:
 	const BG := Color(0.13, 0.14, 0.17)
 	const BORDER := Color(1, 1, 1, 0.14)
 	const HOVER := Color(1, 1, 1, 0.08)
+	const MARKED := Color(0.55, 0.75, 1.0)
 	const ARROW := 8.0
 
 	var anchor: Control
@@ -127,8 +130,20 @@ class Popover:
 	var selected := -1
 	var s := 1.0
 	var _list: VBoxContainer
+	var _rows := {}  # item index -> Button
 	var _panel_rect := Rect2()
 	var _arrow_x := 0.0
+
+	## Updates a row's ✓ without rebuilding the list (for check items that keep it open).
+	func set_marked(index: int, on: bool) -> void:
+		var row: Button = _rows.get(index)
+		if row == null:
+			return
+		row.text = ("✓  " if on else "     ") + str(items[index].text)
+		if on:
+			row.add_theme_color_override("font_color", MARKED)
+		else:
+			row.remove_theme_color_override("font_color")
 
 	func setup(p_anchor: Control, p_items: Array, p_selected: int, scale: float) -> void:
 		anchor = p_anchor
@@ -153,7 +168,9 @@ class Popover:
 			row.alignment = HORIZONTAL_ALIGNMENT_LEFT
 			row.focus_mode = Control.FOCUS_NONE
 			row.disabled = it.disabled
-			row.text = ("✓  " if i == selected else "     ") + str(it.text)
+			row.tooltip_text = str(it.get("tooltip", ""))
+			var marked: bool = i == selected or bool(it.get("checked", false))
+			row.text = ("✓  " if marked else "     ") + str(it.text)
 			row.add_theme_font_size_override("font_size", int(13 * s))
 			var hover := StyleBoxFlat.new()
 			hover.bg_color = HOVER
@@ -167,11 +184,12 @@ class Popover:
 			row.add_theme_stylebox_override("hover", hover)
 			row.add_theme_stylebox_override("pressed", hover)
 			row.add_theme_stylebox_override("disabled", plain)
-			if i == selected:
-				row.add_theme_color_override("font_color", Color(0.55, 0.75, 1.0))
+			if marked:
+				row.add_theme_color_override("font_color", MARKED)
 			var idx := i
 			row.pressed.connect(func() -> void: chosen.emit(idx))
 			_list.add_child(row)
+			_rows[i] = row
 
 	## Sits above the button, centred on it but kept on screen; the arrow points at the button.
 	func place() -> void:
@@ -203,8 +221,6 @@ class Popover:
 		sb.border_color = BORDER
 		sb.set_border_width_all(1)
 		sb.set_corner_radius_all(int(10 * s))
-		sb.shadow_color = Color(0, 0, 0, 0.35)
-		sb.shadow_size = int(8 * s)
 		draw_style_box(sb, r)
 		# Arrow: a triangle on the panel edge, tip pointing at the button.
 		var down: bool = get_meta("arrow_down", true)
