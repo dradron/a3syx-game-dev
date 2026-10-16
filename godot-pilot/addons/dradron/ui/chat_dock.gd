@@ -58,6 +58,8 @@ var _attach_row: HFlowContainer
 ## Messages typed while the agent works; each is sent when the previous run finishes.
 var _queue: Array[String] = []
 var _queue_box: VBoxContainer
+## A queued message the user chose to "Send now": sent as soon as the stopped run ends.
+var _send_now := ""
 var _plus_btn: PlusButton
 var _usage_ring: Control
 var _usage_label: Label
@@ -1389,6 +1391,12 @@ func _enqueue(text: String) -> void:
 ## A finished run sends the next queued message. Stop puts the queue back in the input box
 ## so nothing typed is lost; after an error or the step limit it waits (Retry / Continue).
 func _after_run_queue(reason: String) -> void:
+	if _send_now != "":
+		# "Send now" stopped the run for this message; the rest of the queue keeps waiting.
+		var urgent := _send_now
+		_send_now = ""
+		_send.call_deferred(urgent)
+		return
 	if _queue.is_empty():
 		return
 	if reason == "cancelled":
@@ -1429,6 +1437,16 @@ func _refresh_queue() -> void:
 		text.add_theme_color_override("font_color", Color(1, 1, 1, 0.75))
 		text.tooltip_text = _queue[i]
 		row.add_child(text)
+		var now := Button.new()
+		now.flat = true
+		now.text = "Send now"
+		now.tooltip_text = "Stop the current task and send this message right away"
+		now.focus_mode = Control.FOCUS_NONE
+		now.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		now.add_theme_font_size_override("font_size", int(12 * _scale))
+		now.add_theme_color_override("font_color", Color(0.55, 0.75, 1.0))
+		now.pressed.connect(_send_queued_now.bind(i))
+		row.add_child(now)
 		var remove := Button.new()
 		remove.flat = true
 		remove.text = "×"
@@ -1438,6 +1456,20 @@ func _refresh_queue() -> void:
 		remove.pressed.connect(_unqueue.bind(i))
 		row.add_child(remove)
 		_queue_box.add_child(row)
+
+
+## Urgent follow-up: stops the run (work done so far is kept) and sends this message next.
+func _send_queued_now(index: int) -> void:
+	if index >= _queue.size():
+		return
+	var text: String = _queue[index]
+	_queue.remove_at(index)
+	_refresh_queue()
+	if _busy or agent.running:
+		_send_now = text
+		_on_stop()
+	else:
+		_send(text)
 
 
 func _unqueue(index: int) -> void:
@@ -1537,6 +1569,7 @@ func _new_chat() -> void:
 	_cards.clear()
 	_bubble = null
 	_queue.clear()
+	_send_now = ""
 	_refresh_queue()
 	_chat_id = Time.get_datetime_string_from_system(false, false).replace(":", "-").replace("T", "_") + "_%d" % (randi() % 1000)
 	_chat_title = ""

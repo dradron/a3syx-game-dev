@@ -652,6 +652,28 @@ func _test_dock_queue() -> void:
 	for i in 5:
 		await plugin.get_tree().process_frame
 	check(dock._prompt.text == "queued text" and dock._queue.is_empty(), "Stop returns queued messages to the input", dock._prompt.text)
+	# "Send now": an urgent queued message stops the run and goes out at once; the rest wait.
+	dock._new_chat()
+	dock._send("slow please")
+	until = Time.get_ticks_msec() + 5000
+	while not dock.agent.running and Time.get_ticks_msec() < until:
+		await plugin.get_tree().process_frame
+	dock._send("later please")
+	dock._send("urgent: stop and do this")
+	var t_now := Time.get_ticks_msec()
+	dock._send_queued_now(1)
+	var urgent_sent := false
+	until = Time.get_ticks_msec() + 15000
+	while not urgent_sent and Time.get_ticks_msec() < until:
+		await plugin.get_tree().process_frame
+		for m in dock.agent.history:
+			if m.role == "user":
+				for b in m.content:
+					if b.get("type") == "text" and str(b.text) == "urgent: stop and do this":
+						urgent_sent = true
+	check(urgent_sent and Time.get_ticks_msec() - t_now < 8000, "Send now stops the run and sends the message at once", Time.get_ticks_msec() - t_now)
+	check(dock._queue == ["later please"] or dock._queue.is_empty(), "the other queued message keeps waiting (or follows after)", dock._queue)
+	await _wait_idle(dock, 30000)
 	dock._prompt.text = ""
 	Settings.set_value("auto_approve", false)
 	dock._new_chat()
