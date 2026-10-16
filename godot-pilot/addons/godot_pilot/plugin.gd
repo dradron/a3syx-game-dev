@@ -46,6 +46,10 @@ const TOOL_GROUPS := [
 	preload("tools/runtime_extra_tools.gd"),
 	preload("tools/threed_tools.gd"),
 	preload("tools/physics_tools.gd"),
+	preload("tools/git_extra_tools.gd"),
+	preload("tools/asset_library_tools.gd"),
+	preload("tools/multiplayer_tools.gd"),
+	preload("tools/scaffold_tools.gd"),
 	preload("tools/meta_tools.gd"),
 ]
 
