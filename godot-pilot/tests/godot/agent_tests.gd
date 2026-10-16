@@ -46,6 +46,7 @@ func run(p: EditorPlugin) -> void:
 	await _test_dock_flow()
 	await _test_dock_stop()
 	await _test_dock_queue()
+	await _test_stop_kills_commands()
 	await _test_continue_and_update_guard()
 	await _test_long_message_collapse()
 	await _test_fix_errors_flow()
@@ -654,3 +655,30 @@ func _test_dock_queue() -> void:
 	dock._prompt.text = ""
 	Settings.set_value("auto_approve", false)
 	dock._new_chat()
+
+
+func _test_stop_kills_commands() -> void:
+	print("\n-- Stop ends a running command and what it started")
+	var ToolGroup = load("res://addons/dradron/tools/tool_group.gd")
+	var win := OS.get_name() == "Windows"
+	# A shell that starts a long-running child: the child must die too, not just the shell.
+	var cmd := "ping -n 30 127.0.0.1 >NUL" if win else "sleep 30"
+	var state := {"done": false, "r": {}}
+	var started := Time.get_ticks_msec()
+	var runner := func() -> void:
+		state.r = await plugin.executor.execute("run_shell_command", {"command": cmd, "timeout_seconds": 60}, "mcp")
+		state.done = true
+	runner.call()
+	await plugin.get_tree().create_timer(1.5).timeout
+	check(not state.done, "the command is still running before Stop")
+	ToolGroup.stop_running()
+	var until := Time.get_ticks_msec() + 10000
+	while not state.done and Time.get_ticks_msec() < until:
+		await plugin.get_tree().process_frame
+	var took := (Time.get_ticks_msec() - started) / 1000.0
+	check(state.done and took < 8.0, "Stop ends the command within seconds", took)
+	check(state.done and str(state.r.get("result", {}).get("output", "")).contains("Stopped by the user"), "the result says it was stopped", state.r)
+	if win:
+		var out: Array = []
+		OS.execute("tasklist", ["/FI", "IMAGENAME eq PING.EXE", "/NH"], out)
+		check(not "\n".join(PackedStringArray(out)).to_lower().contains("ping.exe"), "the command's child process is gone too", out)

@@ -13,6 +13,7 @@ const Icons = preload("icons.gd")
 const Fonts = preload("fonts.gd")
 const PromptRail = preload("prompt_rail.gd")
 const SmoothScroll = preload("smooth_scroll.gd")
+const ToolGroup = preload("../tools/tool_group.gd")
 const HistoryPanel = preload("history_panel.gd")
 
 const CHAT_DIR := "user://dradron/chats"
@@ -1191,6 +1192,7 @@ func _set_running(on: bool) -> void:
 
 func _on_stop() -> void:
 	agent.cancel()
+	ToolGroup.stop_running()  # a command a tool is waiting on (export, shell) ends now too
 	for card in _cards.values():
 		if is_instance_valid(card) and card.is_awaiting() and card.source != "mcp":
 			card.resolve("reject")

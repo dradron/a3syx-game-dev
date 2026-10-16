@@ -13,6 +13,7 @@ extends RefCounted
 
 signal stream_event(event: Dictionary)  # {type: "text"|"thinking"|"turn_start"|"tool_use"|"status"|"usage", ...}
 
+const ToolGroup = preload("../tools/tool_group.gd")
 const SERVER_NAME := "dradron"
 const WEB_TOOLS := ["WebSearch", "WebFetch"]
 const STARTUP_TIMEOUT_MS := 60000
@@ -166,8 +167,7 @@ func cancel() -> void:
 
 ## Ends the background process (the conversation can still be resumed via session_id).
 func stop() -> void:
-	if _pid > 0 and OS.is_process_running(_pid):
-		OS.kill(_pid)
+	ToolGroup.kill_tree(_pid)  # with anything it started, so its pipes close too
 	# The reader threads end once the killed process's pipes close; join them so nothing leaks.
 	var deadline := Time.get_ticks_msec() + 2000
 	for t in _threads:

@@ -154,23 +154,52 @@ func run_shell(command: String, timeout_ms: int) -> Dictionary:
 	return r
 
 
+## Bumped by stop_running(); a waiting process started before the bump is killed.
+static var _stop_serial := 0
+
+
+## Stop in the dock: ends every command a tool is waiting on (shell commands, headless Godot
+## runs, exports), including the processes they started.
+static func stop_running() -> void:
+	_stop_serial += 1
+
+
+## Ends a process and everything it started. On Windows a command runs inside cmd.exe, so
+## killing only that pid would leave the real work (Godot, Gradle, ...) running.
+static func kill_tree(pid: int) -> void:
+	if pid <= 0 or not OS.is_process_running(pid):
+		return
+	if OS.get_name() == "Windows":
+		OS.execute("taskkill", ["/PID", str(pid), "/T", "/F"])
+	if OS.is_process_running(pid):
+		OS.kill(pid)
+
+
 func _wait_process(pid: int, log_path: String, timeout_ms: int) -> Dictionary:
 	if pid <= 0:
 		return {"code": -1, "output": "Could not start the process.", "timed_out": false}
 	var tree := plugin.get_tree()
 	var deadline := Time.get_ticks_msec() + timeout_ms
+	var serial := _stop_serial
 	var timed_out := false
+	var stopped := false
 	while OS.is_process_running(pid):
 		if Time.get_ticks_msec() > deadline:
-			OS.kill(pid)
+			kill_tree(pid)
 			timed_out = true
+			break
+		if _stop_serial != serial:
+			kill_tree(pid)
+			stopped = true
 			break
 		await tree.process_frame
 	var code := int(OS.call("get_process_exit_code", pid)) if OS.has_method("get_process_exit_code") else 0
 	var text := FileAccess.get_file_as_string(log_path).replace("\r", "") if FileAccess.file_exists(log_path) else ""
 	text = JsonConvert.strip_ansi(text)
 	DirAccess.remove_absolute(log_path)
-	return {"code": -1 if timed_out else code, "output": text, "timed_out": timed_out}
+	if stopped:
+		text += "\n[Stopped by the user before the command finished.]"
+	return {"code": -1 if timed_out or stopped else code, "output": text, "timed_out": timed_out, "stopped": stopped}
 
 
 ## Last `max_chars` characters of a long output, with a note if trimmed.
