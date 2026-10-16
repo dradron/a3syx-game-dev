@@ -92,10 +92,11 @@ func run(plugin: EditorPlugin) -> void:
 		check(hist.size() >= 2 and str(hist[0].content[0].text) == "remember the trumpet", "history restored after restart", hist.size())
 		check(hist.size() == 3 and hist[2].content[0].type == "tool_result" and hist[2].content[0].is_error, "unfinished tool call closed as interrupted (chat stays valid)")
 		var texts: Array = []
-		for c in new_dock._messages.get_children():
-			if c is RichTextLabel:
-				texts.append((c as RichTextLabel).get_parsed_text())
+		for c in new_dock._messages.find_children("*", "RichTextLabel", true, false):
+			texts.append((c as RichTextLabel).get_parsed_text())
 		check(texts.any(func(t: String) -> bool: return t.contains("Godot closed while GodotPilot was working")), "user is told the task was interrupted", texts)
+		var cont: Array = new_dock._messages.find_children("*", "Button", true, false).filter(func(b: Button) -> bool: return b.text == "Continue")
+		check(cont.size() == 1, "with a Continue button")
 		check(new_dock._prompt.placeholder_text == "Reply or ask a follow-up…", "ready to continue the conversation")
 
 	print("\n-- secrets")

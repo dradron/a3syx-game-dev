@@ -124,6 +124,42 @@ func add_notice(text: String, is_error: bool = false) -> void:
 	_append(label)
 
 
+## A notice with a button, e.g. "Godot closed while working… [Continue]". The button removes
+## itself after one press. Returns the row.
+func add_action_notice(text: String, button_text: String, action: Callable, is_error: bool = false) -> Control:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", int(4 * _scale))
+	var label := Widgets.rich(("[color=#ff8a8a]%s[/color]" if is_error else "[color=#9aa3b2]%s[/color]") % escape_bbcode(text), _scale)
+	label.add_theme_font_size_override("normal_font_size", int(12 * _scale))
+	box.add_child(label)
+	var b := Button.new()
+	b.text = button_text
+	b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	b.add_theme_font_size_override("font_size", int(12 * _scale))
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(1, 1, 1, 0.08)
+	sb.border_color = Color(1, 1, 1, 0.16)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(int(6 * _scale))
+	sb.content_margin_left = 12 * _scale
+	sb.content_margin_right = 12 * _scale
+	sb.content_margin_top = 4 * _scale
+	sb.content_margin_bottom = 4 * _scale
+	var hover := sb.duplicate() as StyleBoxFlat
+	hover.bg_color = Color(1, 1, 1, 0.14)
+	b.add_theme_stylebox_override("normal", sb)
+	b.add_theme_stylebox_override("hover", hover)
+	b.add_theme_stylebox_override("pressed", hover)
+	b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	var on_press := func() -> void:
+		b.queue_free()
+		action.call()
+	b.pressed.connect(on_press)
+	box.add_child(b)
+	_append(box)
+	return box
+
+
 ## Adds a tool call row. Consecutive calls (no reply text in between) are folded into one
 ## collapsible group line such as "list_files ×13" so long runs don't flood the chat.
 func add_tool_card(call_id: String, tool_name: String, source: String = "chat") -> ToolCard:

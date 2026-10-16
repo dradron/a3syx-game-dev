@@ -163,7 +163,7 @@ func run(content: Array) -> void:
 	var iteration := 0
 	while true:
 		if iteration >= max_iter:
-			notice.emit("Stopped after %d steps (the iteration limit). Send a message to let it continue." % max_iter, true)
+			notice.emit("Stopped after %d steps (the iteration limit)." % max_iter, true)
 			reason = "limit"
 			break
 		iteration += 1

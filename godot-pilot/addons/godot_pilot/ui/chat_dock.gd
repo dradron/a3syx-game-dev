@@ -1100,6 +1100,10 @@ func _on_input_gui(event: InputEvent) -> void:
 func _send(text: String = "", force_context: Array = []) -> void:
 	if agent.running:
 		return
+	if _addon_updated:
+		_messages.add_action_notice("Restart the editor first: GodotPilot was updated.", "Restart editor", func() -> void: EditorInterface.restart_editor(true), true)
+		_scroll_to_end()
+		return
 	if text == "":
 		text = _prompt.text.strip_edges()
 	var wanted: Array = force_context.duplicate()
@@ -1267,6 +1271,25 @@ func _on_notice(text: String, is_error: bool) -> void:
 	_scroll_to_end()
 
 
+## Picks an interrupted task back up (after a crash, the step limit or an error).
+func _continue_run() -> void:
+	_send("Continue where you left off.")
+
+
+## Set when GodotPilot's own files changed on disk (e.g. a new zip was imported). Godot
+## hot-reloads the scripts into the running plugin, and work that was in progress can then
+## crash the editor, so new messages wait for an editor restart.
+var _addon_updated := false
+
+
+func on_addon_updated() -> void:
+	if _addon_updated:
+		return
+	_addon_updated = true
+	_messages.add_action_notice("GodotPilot was updated. Restart the editor to load the new version; running the old and new code together can crash Godot.", "Restart editor", func() -> void: EditorInterface.restart_editor(true), true)
+	_scroll_to_end()
+
+
 func _on_finished(reason: String) -> void:
 	if _bubble != null:
 		_bubble.finish()
@@ -1276,6 +1299,10 @@ func _on_finished(reason: String) -> void:
 	if agent != null and not agent.history.is_empty():
 		agent.history[-1]["_run"] = run
 	_show_run_summary(run)
+	if reason == "limit":
+		_messages.add_action_notice("Reached the step limit for one message.", "Continue", _continue_run)
+	elif reason == "error":
+		_messages.add_action_notice("The request failed.", "Retry", _continue_run)
 	_set_running(false)
 	_save_chat()
 	_refresh_models()
@@ -1536,7 +1563,7 @@ func _load_chat_file(path: String) -> bool:
 	agent.reset(history, str(data.get("claude_code_session", "")))
 	_render_history(agent.history)
 	if data.get("in_progress", false) or repaired:
-		_messages.add_notice("Godot closed while GodotPilot was working on this. Send a message (e.g. \"continue\") to pick up where it left off.", true)
+		_messages.add_action_notice("Godot closed while GodotPilot was working on this.", "Continue", _continue_run, true)
 	_update_placeholder()
 	return true
 

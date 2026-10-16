@@ -94,7 +94,47 @@ func _enter_tree() -> void:
 	add_control_to_dock(DOCK_SLOT_RIGHT_UR, dock)
 
 	restart_bridge()
+	_watch_for_updates()
 	_maybe_run_self_test()
+
+
+# ---------------------------------------------------------------- update guard
+# Importing a new GodotPilot zip while the editor runs makes Godot hot-reload these scripts
+# into the running plugin; work that was in progress (an agent run, a waiting tool) can then
+# resume inside the replaced code and crash the editor. The plugin notices its own files
+# changing and asks for an editor restart instead.
+
+const WATCHED_FILES := ["plugin.cfg", "plugin.gd", "ui/chat_dock.gd", "agent/agent_loop.gd", "tools/tool_executor.gd"]
+
+var _addon_stamp := ""
+var _update_timer: Timer
+
+
+func _watch_for_updates() -> void:
+	_addon_stamp = addon_stamp()
+	_update_timer = Timer.new()
+	_update_timer.wait_time = 2.0
+	_update_timer.timeout.connect(_check_for_update)
+	add_child(_update_timer)
+	_update_timer.start()
+
+
+## Modification times of GodotPilot's key files; changes when a new version is installed.
+func addon_stamp() -> String:
+	var dir: String = get_script().resource_path.get_base_dir()
+	var parts := PackedStringArray()
+	for f in WATCHED_FILES:
+		parts.append(str(FileAccess.get_modified_time(dir.path_join(f))))
+	return ",".join(parts)
+
+
+func _check_for_update() -> void:
+	if _addon_stamp == "" or addon_stamp() == _addon_stamp:
+		return
+	_update_timer.stop()
+	push_warning("GodotPilot: its files changed on disk (new version installed?). Restart the editor to load it safely.")
+	if dock != null and dock.has_method("on_addon_updated"):
+		dock.on_addon_updated()
 
 
 func _exit_tree() -> void:

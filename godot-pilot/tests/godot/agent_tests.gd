@@ -45,6 +45,7 @@ func run(p: EditorPlugin) -> void:
 	await _test_fetch_models()
 	await _test_dock_flow()
 	await _test_dock_stop()
+	await _test_continue_and_update_guard()
 	await _test_fix_errors_flow()
 	await _test_acceptance_chat()
 	await _test_image_attachments()
@@ -231,6 +232,50 @@ func _test_fetch_models() -> void:
 		var prov: RefCounted = AgentLoop.make_provider(p)
 		var r: Dictionary = await prov.fetch_models(plugin.get_tree())
 		check(r.ok and r.models.size() > 0, p + ": fetch_models", r)
+
+
+func _buttons(dock: Control, text: String) -> Array:
+	return dock._messages.find_children("*", "Button", true, false).filter(func(b: Button) -> bool: return b.text == text and not b.is_queued_for_deletion())
+
+
+func _test_continue_and_update_guard() -> void:
+	print("
+-- Continue button and update guard")
+	Settings.set_value("provider", "anthropic")
+	Settings.set_value("auto_approve", true)
+	var dock: Control = plugin.dock
+	# A chat that was saved mid-task (Godot closed while working) offers Continue.
+	var path := "user://godot_pilot/chats/crashed_test.json"
+	DirAccess.make_dir_recursive_absolute("user://godot_pilot/chats")
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_string(JSON.stringify({"id": "crashed_test", "title": "crashed", "in_progress": true, "history": [{"role": "user", "content": [{"type": "text", "text": "make a sprite"}]}]}, "", false))
+	f.close()
+	check(dock._load_chat_file(path), "crashed chat loads")
+	var cont := _buttons(dock, "Continue")
+	check(cont.size() == 1, "Continue button offered after a crash")
+	if cont.size() == 1:
+		(cont[0] as Button).pressed.emit()
+		await plugin.get_tree().process_frame
+		await _wait_idle(dock)
+		var texts: Array = []
+		for m in dock.agent.history:
+			if m.role == "user":
+				for b in m.content:
+					if b.get("type") == "text":
+						texts.append(b.text)
+		check("Continue where you left off." in texts, "Continue resumes the task", texts)
+	DirAccess.remove_absolute(path)
+	# Update guard: GodotPilot's files changing asks for a restart and blocks new messages.
+	var stamp: String = plugin.addon_stamp()
+	check(stamp != "" and stamp == plugin.addon_stamp(), "addon stamp is stable while nothing changes")
+	dock._new_chat()
+	dock.on_addon_updated()
+	check(_buttons(dock, "Restart editor").size() == 1, "update notice offers Restart editor")
+	dock._send("make a sprite")
+	await plugin.get_tree().process_frame
+	check(dock.agent.history.is_empty() and not dock.agent.running, "new messages wait for the restart")
+	dock._addon_updated = false
+	dock._new_chat()
 
 
 func _test_dock_stop() -> void:

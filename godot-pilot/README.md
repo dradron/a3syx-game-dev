@@ -55,6 +55,10 @@ Requirements: **Godot 4.3 or newer** (tested on 4.3 and 4.7). The plugin is pure
    Enabling it also registers a small `GodotPilotRuntime` autoload. It only answers screenshot requests while the game runs from the editor, and does nothing in exported games.
 3. The **GodotPilot** dock appears in its own column on the right side of the editor.
 
+### Updating
+
+Import the new zip the same way (overwrite the files), then **restart the editor** (Project → Reload Current Project). Godot hot-reloads changed scripts into the running plugin, and a task that was in progress can crash the editor when it resumes inside the replaced code. GodotPilot notices when its files change and shows a **Restart editor** button; new messages wait until you restart. To be extra safe, disable the plugin before importing and enable it again afterwards.
+
 ## Choose a model provider
 
 Click the gear button in the dock to open the settings.
