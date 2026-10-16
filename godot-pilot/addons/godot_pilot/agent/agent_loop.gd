@@ -9,6 +9,7 @@ const AnthropicProvider = preload("providers/anthropic_provider.gd")
 const OpenAIProvider = preload("providers/openai_provider.gd")
 const OllamaProvider = preload("providers/ollama_provider.gd")
 const ClaudeCodeSession = preload("claude_code_session.gd")
+const ContextBuilder = preload("context_builder.gd")
 
 const MAX_RETRIES := 5
 
@@ -61,6 +62,10 @@ var _tok_chars := 0     # streamed characters, for an estimate when no usage is 
 var _tok_exact := false
 var _cancel := false
 var _system_prompt := ""
+## Messages before this index are sent in shortened form (see context_builder.gd).
+var compact_cutoff := 0
+## Tool list for the current user turn; fixed during the turn so prompt caching holds.
+var _turn_tools: Array = []
 
 
 func _init(p_registry: RefCounted, p_executor: RefCounted, p_tree: SceneTree) -> void:
@@ -111,6 +116,7 @@ func cancel() -> void:
 func reset(new_history: Array = [], claude_code_session: String = "") -> void:
 	cancel()
 	history = new_history
+	compact_cutoff = 0
 	claude_code.reset()
 	claude_code.session_id = claude_code_session
 
@@ -131,8 +137,12 @@ func run(content: Array) -> void:
 	_tok_reply = 0
 	_tok_chars = 0
 	_tok_exact = false
-	history.append({"role": "user", "content": content})
+	var user_msg := {"role": "user", "content": content}
+	if bool(Settings.get_value("agent/editor_context")):
+		user_msg["editor_context"] = ContextBuilder.editor_state(registry)
+	history.append(user_msg)
 	history_changed.emit()
+	_turn_tools = registry.list()
 	var provider_id := Settings.provider()
 	if provider_id == "claude_code":
 		await _run_claude_code(content)
@@ -214,6 +224,8 @@ func run(content: Array) -> void:
 func _run_claude_code(content: Array) -> void:
 	var texts := PackedStringArray()
 	var images: Array = []
+	if not history.is_empty() and history[-1].has("editor_context"):
+		texts.append(str(history[-1].editor_context))
 	for b in content:
 		if b.get("type") == "text" and str(b.get("text", "")) != "":
 			texts.append(b.text)
@@ -301,10 +313,12 @@ func _end(reason: String) -> void:
 
 
 func _send_with_retry() -> Dictionary:
-	var tools: Array = registry.list()
+	var tools: Array = _turn_tools if not _turn_tools.is_empty() else registry.list()
+	compact_cutoff = ContextBuilder.next_cutoff(history, compact_cutoff)
+	var messages := ContextBuilder.messages_for_send(history, compact_cutoff)
 	var resp: Dictionary = {}
 	for attempt in MAX_RETRIES + 1:
-		resp = await _provider.send(tree, system_prompt(), history, tools)
+		resp = await _provider.send(tree, system_prompt(), messages, tools)
 		if resp.ok or _cancel or resp.get("cancelled", false) or not resp.retryable or resp.get("streamed", false):
 			return resp
 		if attempt == MAX_RETRIES:

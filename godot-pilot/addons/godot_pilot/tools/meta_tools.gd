@@ -18,7 +18,7 @@ func is_core() -> bool:
 func get_tools() -> Array:
 	return [
 		_tool("find_tools", ToolBase.KIND_READ,
-			"Find more GodotPilot tools. Only some tool groups are listed directly; this covers all of them (3D, GridMap, tile maps, animation and AnimationTree, themes and UI, navigation, particles, audio, physics, shaders, import settings, debugger, running-game control, localization, multiplayer, export, Asset Library, placeholder art, git extras and more). Call with no arguments for the group list, or with a query or group to get matching tools with their input schemas, then run one with call_tool.",
+			"Find tools that are not listed directly (3D, GridMap, tile maps, animation, UI themes, navigation, particles, audio, physics, debugger, running game, import settings, localization, export, and more). No arguments: list groups. With query or group: matching tools with input schemas; run them with call_tool.",
 			{
 				"query": s_str("Words to match against tool names and descriptions, e.g. \"gridmap\" or \"breakpoint\"."),
 				"group": s_str("A group id from the group list."),

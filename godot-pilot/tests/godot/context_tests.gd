@@ -1,0 +1,129 @@
+@tool
+extends RefCounted
+## Tests for the token savers in agent/context_builder.gd (editor snapshot, history
+## compaction) and a size report of the tool list. Run with:
+##   node scripts/godot-test.mjs context_tests.gd
+
+const Settings = preload("res://addons/godot_pilot/settings.gd")
+const ContextBuilder = preload("res://addons/godot_pilot/agent/context_builder.gd")
+const AgentLoop = preload("res://addons/godot_pilot/agent/agent_loop.gd")
+
+var plugin: EditorPlugin
+var passes := 0
+var failures: Array[String] = []
+
+
+func run(p: EditorPlugin) -> void:
+	plugin = p
+	for i in 10:
+		await plugin.get_tree().process_frame
+	var efs := EditorInterface.get_resource_filesystem()
+	while efs.is_scanning():
+		await plugin.get_tree().process_frame
+	print("\n=== GodotPilot context tests (Godot %s) ===" % Engine.get_version_info().string)
+	await _test_editor_state()
+	_test_compaction()
+	_test_tool_list_size()
+	print("\n=== %d passed, %d failed ===" % [passes, failures.size()])
+	for f in failures:
+		print("FAILED: ", f)
+	plugin.get_tree().quit(1 if not failures.is_empty() else 0)
+
+
+func t(tool_name: String, args: Dictionary = {}) -> Dictionary:
+	return await plugin.executor.execute(tool_name, args, "mcp")
+
+
+func check(cond: bool, what: String, detail: Variant = null) -> void:
+	if cond:
+		passes += 1
+		print("  ok   ", what)
+	else:
+		failures.append(what + ("" if detail == null else "  -> " + str(detail)))
+		print("  FAIL ", what, "" if detail == null else "  -> " + str(detail))
+
+
+func _test_editor_state() -> void:
+	print("\n-- editor state")
+	var empty := ContextBuilder.editor_state(plugin.registry)
+	check(empty.begins_with("<editor_state>") and empty.contains("Edited scene: none open"), "snapshot without a scene", empty)
+	await t("create_scene", {"path": "res://ctx/level.tscn", "root_type": "Node2D", "root_name": "Level"})
+	await t("add_node", {"type": "CharacterBody2D", "name": "Player"})
+	await t("add_node", {"type": "Sprite2D", "parent": "Player", "properties": {"texture": "res://icon.svg"}})
+	await t("set_selection", {"paths": ["Player"]})
+	var s := ContextBuilder.editor_state(plugin.registry)
+	check(s.contains("Edited scene: res://ctx/level.tscn, 3 nodes"), "scene path and node count", s)
+	check(s.contains(". (Node2D)") and s.contains("Player (CharacterBody2D)") and s.contains("Sprite2D (Sprite2D)"), "tree lines", s)
+	check(s.contains("Selected: Player"), "selection", s)
+	check(s.contains("Game: not running") and s.contains("GodotPilot Demo"), "project and game status", s)
+	check(s.contains("More tools via find_tools:"), "hidden groups are named", s)
+	check(s.length() < 2500, "snapshot stays small", s.length())
+	for i in 60:
+		await t("add_node", {"type": "Node2D", "name": "N%d" % i})
+	var big := ContextBuilder.editor_state(plugin.registry)
+	check(big.contains("use get_open_scene") and big.length() < 4000, "large trees are capped", big.length())
+
+	var loop := AgentLoop.new(plugin.registry, plugin.executor, plugin.get_tree())
+	Settings.set_value("agent/editor_context", true)
+	var msgs := ContextBuilder.messages_for_send([{"role": "user", "content": [{"type": "text", "text": "hi"}], "editor_context": "<editor_state>x</editor_state>"}], 0)
+	check(msgs[0].content.size() == 2 and msgs[0].content[0].text == "<editor_state>x</editor_state>" and msgs[0].content[1].text == "hi", "context is sent first in the user message")
+	check(not msgs[0].content[0].has("editor_context"), "the stored message is unchanged")
+	loop = null
+
+
+func _history(turns: int, result_chars: int) -> Array:
+	var h: Array = []
+	var big := "x".repeat(result_chars)
+	for i in turns:
+		h.append({"role": "user", "content": [{"type": "text", "text": "turn %d" % i}, {"type": "image", "data": "AAAA", "media_type": "image/png"}], "editor_context": "<editor_state>%d</editor_state>" % i})
+		h.append({"role": "assistant", "content": [{"type": "tool_use", "id": "t%d" % i, "name": "write_file", "input": {"path": "res://a.gd", "content": big}}]})
+		h.append({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t%d" % i, "content": big, "images": [{"data": "AAAA"}]}]})
+		h.append({"role": "assistant", "content": [{"type": "text", "text": "done %d" % i}]})
+	return h
+
+
+func _test_compaction() -> void:
+	print("\n-- compaction")
+	var small := _history(3, 1000)
+	check(ContextBuilder.next_cutoff(small, 0) == 0, "short chats are not compacted")
+	var h := _history(12, 20000)
+	var cut := ContextBuilder.next_cutoff(h, 0)
+	check(cut == 40, "cutoff keeps the last two turns in full", cut)
+	var sent := ContextBuilder.messages_for_send(h, cut)
+	var before := 0
+	var after := 0
+	for m in h:
+		before += ContextBuilder.estimate(m)
+	for m in sent:
+		after += ContextBuilder.estimate(m)
+	check(after < before / 4, "compaction shrinks the request", "%d -> %d chars" % [before, after])
+	var old_result: Dictionary = sent[2].content[0]
+	check(str(old_result.content).length() < 600 and str(old_result.content).contains("trimmed") and not old_result.has("images"), "old tool results trimmed, images dropped")
+	check(str(sent[1].content[0].input.content).length() < 400, "old tool inputs trimmed")
+	check(sent[0].content[1].type == "text" and str(sent[0].content[1].text).contains("omitted"), "old user images replaced by a note")
+	check(sent[0].content.size() == 2, "old editor snapshots are not sent")
+	check(str(sent[42].content[0].content).length() == 20000 and sent[42].content[0].has("images"), "recent turns stay complete")
+	check(str(h[2].content[0].content).length() == 20000, "stored history is untouched")
+	# Stable prefix: one more small exchange does not move the cutoff.
+	h.append({"role": "user", "content": [{"type": "text", "text": "small follow-up"}]})
+	h.append({"role": "assistant", "content": [{"type": "text", "text": "ok"}]})
+	check(ContextBuilder.next_cutoff(h, cut) == cut, "cutoff stays put until the budget is exceeded again")
+	var sent2 := ContextBuilder.messages_for_send(h, cut)
+	check(JSON.stringify(sent2.slice(0, cut)) == JSON.stringify(sent.slice(0, cut)), "compacted prefix is identical between requests (cache friendly)")
+
+
+func _test_tool_list_size() -> void:
+	print("\n-- tool list size")
+	var reg: RefCounted = plugin.registry
+	var keep: Variant = Settings.get_value("tools/profile")
+	Settings.set_value("tools/profile", "smart")
+	var listed := JSON.stringify(reg.list()).length()
+	var all := JSON.stringify(reg.list_all()).length()
+	Settings.set_value("tools/profile", keep)
+	print("     tools listed: %d (~%d tokens), all tools: %d (~%d tokens)" % [reg.listed_names().size(), listed / 4, reg.names().size(), all / 4])
+	check(listed < all, "smart profile sends a smaller tool list")
+	var longest := ""
+	for d in reg.list_all():
+		if d.description.length() > 420:
+			longest += "%s (%d) " % [d.name, d.description.length()]
+	check(longest == "", "tool descriptions stay short", longest)

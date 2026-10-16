@@ -34,6 +34,7 @@ const DEFAULTS := {
 	"git/allow_push": false,
 	"ui/font_size": 14,
 	"tools/profile": "smart",
+	"agent/editor_context": true,
 	"tools/groups": {},
 	"web_access": true,
 	"max_iterations": 25,

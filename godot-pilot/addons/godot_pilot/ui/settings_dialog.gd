@@ -56,6 +56,7 @@ var _font_size: SpinBox
 var _syncing := false
 var _allow_push: CheckBox
 var _web: CheckBox
+var _editor_context: CheckBox
 var _max_iter: SpinBox
 var _limit_kb: SpinBox
 var _bridge_enabled: CheckBox
@@ -188,6 +189,10 @@ func _build() -> void:
 	_style.add_item("Detailed: explains steps and changes")
 	_style.tooltip_text = "How much GodotPilot writes in its replies."
 	_row(grid, "Replies", _style)
+	_editor_context = CheckBox.new()
+	_editor_context.text = "Send a short snapshot of the editor with each message"
+	_editor_context.tooltip_text = "Project, scene tree, selection, open script, game status and recent errors (a few hundred tokens). Saves the model several lookup calls."
+	_row(grid, "Editor state", _editor_context)
 	_web = CheckBox.new()
 	_web.text = "Let GodotPilot search the web and read pages"
 	_row(grid, "Web access", _web)
@@ -304,6 +309,7 @@ func _load_global() -> void:
 	_auto_dangerous.button_pressed = bool(Settings.get_value("auto_approve_dangerous"))
 	_style.select(maxi(0, Settings.RESPONSE_STYLES.find(str(Settings.get_value("response_style")))))
 	_web.button_pressed = bool(Settings.get_value("web_access"))
+	_editor_context.button_pressed = bool(Settings.get_value("agent/editor_context"))
 	_allow_push.button_pressed = bool(Settings.get_value("git/allow_push"))
 	_font_size.value = int(Settings.get_value("ui/font_size"))
 	_sync_allow_all()
@@ -387,6 +393,7 @@ func _save() -> void:
 	Settings.set_value("auto_approve_dangerous", _auto_dangerous.button_pressed)
 	Settings.set_value("response_style", Settings.RESPONSE_STYLES[_style.selected])
 	Settings.set_value("web_access", _web.button_pressed)
+	Settings.set_value("agent/editor_context", _editor_context.button_pressed)
 	Settings.set_value("git/allow_push", _allow_push.button_pressed)
 	Settings.set_value("ui/font_size", int(_font_size.value))
 	Settings.set_value("max_iterations", int(_max_iter.value))
