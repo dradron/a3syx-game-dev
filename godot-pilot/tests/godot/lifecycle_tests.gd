@@ -84,7 +84,7 @@ func run(plugin: EditorPlugin) -> void:
 
 	print("\n-- the previous chat comes back")
 	var new_dock: Control = null
-	for n in EditorInterface.get_base_control().find_children("GodotPilot", "VBoxContainer", true, false):
+	for n in EditorInterface.get_base_control().find_children("GodotPilot*", "VBoxContainer", true, false):
 		if n.get_script() != null and str(n.get_script().resource_path).ends_with("chat_dock.gd"):
 			new_dock = n
 	if new_dock != null:
@@ -127,7 +127,7 @@ func check(cond: bool, what: String, detail: Variant = null) -> void:
 
 
 func _dock_present() -> bool:
-	for n in EditorInterface.get_base_control().find_children("GodotPilot", "VBoxContainer", true, false):
+	for n in EditorInterface.get_base_control().find_children("GodotPilot*", "VBoxContainer", true, false):
 		if n.get_script() != null and str(n.get_script().resource_path).ends_with("chat_dock.gd"):
 			return true
 	return false

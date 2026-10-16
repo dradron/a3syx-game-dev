@@ -9,6 +9,9 @@ const BridgeServer = preload("bridge/bridge_server.gd")
 const MCPHttpServer = preload("bridge/mcp_http_server.gd")
 const DebuggerPlugin = preload("runtime/debugger_plugin.gd")
 const ChatDockScene = preload("ui/chat_dock.tscn")
+const Icons = preload("ui/icons.gd")
+## Widest the chat column gets in the main-screen tab (pixels at 100% editor scale).
+const MAIN_MAX_WIDTH := 860.0
 
 const TOOL_GROUPS := [
 	preload("tools/project_tools.gd"),
@@ -64,6 +67,12 @@ var bridge: Node
 ## Built-in MCP-over-HTTP endpoint (used by "Claude subscription" mode and HTTP MCP clients).
 var mcp_http: Node
 var dock: Control
+## The chat lives in one of two holders: the side dock, or GodotPilot's own main-screen tab
+## (next to 2D / 3D / Script). Switching tabs moves the same chat, so a run keeps going.
+var _dock_holder: MarginContainer
+var _dock_note: VBoxContainer
+var _main_holder: MarginContainer
+var _last_screen := "2D"
 var debugger_plugin: EditorDebuggerPlugin
 var _self_test: Object
 
@@ -89,13 +98,88 @@ func _enter_tree() -> void:
 	add_child(mcp_http)
 
 	dock = ChatDockScene.instantiate()
-	dock.name = "GodotPilot"
+	dock.name = "GodotPilotChat"
 	dock.setup(self)
-	add_control_to_dock(DOCK_SLOT_RIGHT_UR, dock)
+	_build_holders()
+	add_control_to_dock(DOCK_SLOT_RIGHT_UR, _dock_holder)
+	main_screen_changed.connect(_on_main_screen_changed)
 
 	restart_bridge()
 	_watch_for_updates()
 	_maybe_run_self_test()
+
+
+# ---------------------------------------------------------------- main-screen tab
+
+func _has_main_screen() -> bool:
+	return true
+
+
+func _get_plugin_name() -> String:
+	return "GodotPilot"
+
+
+func _get_plugin_icon() -> Texture2D:
+	return Icons.get_icon("pilot", int(roundf(16.0 * EditorInterface.get_editor_scale())))
+
+
+func _make_visible(visible: bool) -> void:
+	if _main_holder == null or dock == null:
+		return
+	_main_holder.visible = visible
+	var target: Control = _main_holder if visible else _dock_holder
+	if dock.get_parent() != target:
+		dock.reparent(target, false)
+	_dock_note.visible = visible
+	if visible:
+		dock.focus_prompt.call_deferred()
+
+
+func _on_main_screen_changed(screen: String) -> void:
+	if screen != _get_plugin_name():
+		_last_screen = screen
+
+
+func _build_holders() -> void:
+	var s := EditorInterface.get_editor_scale()
+	_dock_holder = MarginContainer.new()
+	_dock_holder.name = "GodotPilot"
+	# Shown in the dock while the chat is open in the main-screen tab.
+	_dock_note = VBoxContainer.new()
+	_dock_note.alignment = BoxContainer.ALIGNMENT_CENTER
+	_dock_note.visible = false
+	var note := Label.new()
+	note.text = "GodotPilot is open in its own tab at the top of the editor."
+	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.modulate = Color(1, 1, 1, 0.6)
+	_dock_note.add_child(note)
+	var back := Button.new()
+	back.text = "Show it here"
+	back.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	back.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	back.pressed.connect(func() -> void: EditorInterface.set_main_screen_editor(_last_screen))
+	_dock_note.add_child(back)
+	_dock_holder.add_child(_dock_note)
+	_dock_holder.add_child(dock)
+
+	_main_holder = MarginContainer.new()
+	_main_holder.name = "GodotPilotMain"
+	_main_holder.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_main_holder.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_main_holder.visible = false
+	_main_holder.add_theme_constant_override("margin_top", int(8 * s))
+	_main_holder.add_theme_constant_override("margin_bottom", int(8 * s))
+	_main_holder.resized.connect(_center_main)
+	EditorInterface.get_editor_main_screen().add_child(_main_holder)
+
+
+## Keeps the chat in a readable centred column on wide screens.
+func _center_main() -> void:
+	var s := EditorInterface.get_editor_scale()
+	var side := int(maxf(12.0 * s, (_main_holder.size.x - MAIN_MAX_WIDTH * s) * 0.5))
+	_main_holder.add_theme_constant_override("margin_left", side)
+	_main_holder.add_theme_constant_override("margin_right", side)
 
 
 # ---------------------------------------------------------------- update guard
@@ -140,8 +224,10 @@ func _check_for_update() -> void:
 func _exit_tree() -> void:
 	if dock != null:
 		dock.shutdown()
-		remove_control_from_docks(dock)
-		dock.queue_free()
+		remove_control_from_docks(_dock_holder)
+		_dock_holder.queue_free()  # frees the chat too when it is in the dock
+		if is_instance_valid(_main_holder):
+			_main_holder.queue_free()
 		dock = null
 	if bridge != null:
 		bridge.stop()

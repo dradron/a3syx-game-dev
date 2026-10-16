@@ -580,6 +580,12 @@ func _on_output_tokens(total: int, estimated: bool) -> void:
 	_run_tokens_estimated = estimated
 
 
+## Puts the cursor in the prompt (when the chat opens in the main-screen tab).
+func focus_prompt() -> void:
+	if is_instance_valid(_prompt) and is_visible_in_tree():
+		_prompt.grab_focus()
+
+
 func _process(_delta: float) -> void:
 	if agent == null or not agent.running:
 		return
