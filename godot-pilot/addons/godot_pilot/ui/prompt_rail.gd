@@ -1,8 +1,9 @@
 @tool
 extends Control
-## A slim rail beside the chat with one mark per message the user sent. A soft band shows the
-## part of the chat on screen and the mark of the prompt being read is highlighted. Hovering a
-## mark shows that prompt in a small card; clicking scrolls to it.
+## The chat's scrollbar: a slim rail beside the chat whose band shows the part on screen (drag
+## it, click the rail or use the wheel to scroll), with one mark per message the user sent. The
+## mark of the prompt being read is highlighted; hovering a mark shows that prompt in a small
+## card and clicking it scrolls there. The ScrollContainer's own scrollbar is hidden.
 
 const BG := Color(0.13, 0.14, 0.17)
 const BORDER := Color(1, 1, 1, 0.14)
@@ -21,6 +22,9 @@ var _current := -1
 var _card: PanelContainer
 var _card_text: Label
 var _tween: Tween
+var _dragging := false
+var _drag_offset := 0.0   # where in the band the drag started (px)
+var _band_hot := false
 
 
 func setup(p_scroll: ScrollContainer, p_messages: Control, scale: float) -> void:
@@ -100,8 +104,7 @@ func _refresh() -> void:
 		# User bubbles are the ones holding the plain prompt text.
 		if c is Control and "_plain" in c and c.has_method("set_collapsed") and (c as Control).visible:
 			_marks.append({"frac": clampf((c as Control).position.y / total, 0.0, 1.0), "node": c, "text": str(c.get("_plain"))})
-	var scrollable := messages.size.y > scroll.size.y + 4.0
-	visible = _marks.size() >= 2 and scrollable
+	visible = messages.size.y > scroll.size.y + 4.0
 	_update_current()
 
 
@@ -130,9 +133,9 @@ func _draw() -> void:
 	var a := _y_of(scroll.scroll_vertical / total)
 	var b := _y_of(minf(1.0, (scroll.scroll_vertical + scroll.size.y) / total))
 	var band := StyleBoxFlat.new()
-	band.bg_color = Color(1, 1, 1, 0.05)
-	band.set_corner_radius_all(int(3 * s))
-	draw_style_box(band, Rect2(x - 4.0 * s, a, 8.0 * s, maxf(6.0 * s, b - a)))
+	band.bg_color = Color(1, 1, 1, 0.16 if _dragging else (0.11 if _band_hot else 0.07))
+	band.set_corner_radius_all(int(4 * s))
+	draw_style_box(band, _band_rect())
 	for i in _marks.size():
 		var y := _y_of(_marks[i].frac)
 		var hot := i == _hover
@@ -158,23 +161,63 @@ func _nearest(y: float) -> int:
 	return best
 
 
+## The band (part of the chat on screen) in rail coordinates.
+func _band_rect() -> Rect2:
+	var total := maxf(1.0, messages.size.y)
+	var x := roundf(size.x * 0.5)
+	var a := _y_of(scroll.scroll_vertical / total)
+	var b := _y_of(minf(1.0, (scroll.scroll_vertical + scroll.size.y) / total))
+	return Rect2(x - 5.0 * s, a, 10.0 * s, maxf(12.0 * s, b - a))
+
+
+## Scrolls so the band's top sits at rail position `y`.
+func _scroll_band_to(y: float) -> void:
+	var track := maxf(1.0, size.y - 2.0 * PAD * s)
+	var frac := clampf((y - PAD * s) / track, 0.0, 1.0)
+	var max_scroll := maxf(0.0, messages.size.y - scroll.size.y)
+	scroll.scroll_vertical = int(clampf(frac * messages.size.y, 0.0, max_scroll))
+
+
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
+		if _dragging:
+			_scroll_band_to(event.position.y - _drag_offset)
+			accept_event()
+			return
 		var i := _nearest(event.position.y)
-		if i != _hover:
+		var on_band := _band_rect().grow(2.0 * s).has_point(event.position)
+		if i != _hover or on_band != _band_hot:
 			_hover = i
+			_band_hot = on_band
 			mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if i != -1 else Control.CURSOR_ARROW
 			_show_card()
 			queue_redraw()
-	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		var i := _nearest(event.position.y)
-		if i != -1:
-			jump_to(i)
-			accept_event()
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			var i := _nearest(event.position.y)
+			if i != -1:
+				jump_to(i)
+			else:
+				# Drag the band; a click elsewhere on the rail first centres the band there.
+				var band := _band_rect()
+				if not band.grow(2.0 * s).has_point(event.position):
+					_scroll_band_to(event.position.y - band.size.y * 0.5)
+					band = _band_rect()
+				_dragging = true
+				_drag_offset = event.position.y - band.position.y
+		else:
+			_dragging = false
+		queue_redraw()
+		accept_event()
+	elif event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		var step := scroll.size.y * 0.15 * (-1.0 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0)
+		scroll.scroll_vertical = int(clampf(scroll.scroll_vertical + step, 0.0, maxf(0.0, messages.size.y - scroll.size.y)))
+		accept_event()
 
 
 func _unhover() -> void:
 	_hover = -1
+	_band_hot = false
 	_card.visible = false
 	queue_redraw()
 

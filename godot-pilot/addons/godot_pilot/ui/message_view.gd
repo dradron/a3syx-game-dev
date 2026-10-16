@@ -1386,5 +1386,86 @@ class Widgets:
 		l.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
 		l.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 		l.meta_clicked.connect(func(meta: Variant) -> void: OS.shell_open(str(meta)))
+		ChipEffect.attach(l, scale)
 		l.text = bbcode
 		return l
+
+
+## Rounded backgrounds for inline code. RichTextLabel can only draw square [bgcolor] boxes,
+## so inline code is wrapped in [chip]: this effect records where each of its glyphs is
+## drawn (glyph origin = x and baseline in the label), and a layer behind the text draws a
+## rounded box per code span, one per line when a span wraps.
+class ChipEffect:
+	extends RichTextEffect
+	var bbcode := "chip"
+	var label: RichTextLabel
+	var layer: Control
+	var s := 1.0
+	var _frame := -1
+	var _current := {}  # char index -> glyph origin, for the pass being drawn
+	var _drawn := {}    # the last complete pass
+
+	static func attach(l: RichTextLabel, scale: float) -> void:
+		var fx := ChipEffect.new()
+		fx.label = l
+		fx.s = scale
+		var layer := Control.new()
+		layer.show_behind_parent = true  # drawn before (under) the label's text
+		layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		layer.set_anchors_preset(Control.PRESET_FULL_RECT)
+		layer.draw.connect(fx._draw_chips)
+		l.add_child(layer)
+		fx.layer = layer
+		l.install_effect(fx)
+
+	func _process_custom_fx(char_fx: CharFXTransform) -> bool:
+		var f := Engine.get_frames_drawn()
+		if f != _frame:
+			_finish_pass()
+			_frame = f
+		if not _current.has(char_fx.range.x):
+			_current[char_fx.range.x] = char_fx.transform.origin
+		return true
+
+	## A new draw pass started: keep the previous one and redraw the boxes if they moved.
+	func _finish_pass() -> void:
+		if _current.is_empty():
+			return
+		if _current != _drawn:
+			_drawn = _current
+			layer.queue_redraw()
+		_current = {}
+
+	func _draw_chips() -> void:
+		_finish_pass()
+		if _drawn.is_empty():
+			return
+		var font := label.get_theme_font("mono_font")
+		var fs := label.get_theme_font_size("mono_font_size")
+		var adv := font.get_char_size(77, fs).x  # monospace: every glyph is as wide as "M"
+		var asc := font.get_ascent(fs)
+		var desc := font.get_descent(fs)
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(1, 1, 1, 0.09)
+		sb.set_corner_radius_all(int(roundf(4.0 * s)))
+		sb.anti_aliasing = true
+		var keys: Array = _drawn.keys()
+		keys.sort()
+		var start: Vector2 = _drawn[keys[0]]
+		var last: Vector2 = start
+		var prev_i: int = keys[0]
+		for k in range(1, keys.size() + 1):
+			var done := k == keys.size()
+			var pos := Vector2.ZERO
+			if not done:
+				pos = _drawn[keys[k]]
+			# A box ends at a gap in the characters (next span) or a line change (wrap).
+			if done or int(keys[k]) != prev_i + 1 or absf(pos.y - start.y) > 0.5:
+				var pad := Vector2(3.0, 1.0) * s
+				var r := Rect2(Vector2(start.x - pad.x, start.y - asc - pad.y), Vector2(last.x + adv - start.x + pad.x * 2.0, asc + desc + pad.y * 2.0))
+				layer.draw_style_box(sb, r)
+				if not done:
+					start = pos
+			if not done:
+				last = pos
+				prev_i = keys[k]

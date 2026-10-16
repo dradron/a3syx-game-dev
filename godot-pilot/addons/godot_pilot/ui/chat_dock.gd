@@ -242,6 +242,8 @@ func _build_ui() -> void:
 	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	# The prompt rail beside the chat is its scrollbar; the wheel still scrolls the chat.
+	_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
 	transcript_row.add_child(_scroll)
 	var pad := MarginContainer.new()
 	pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -402,6 +404,15 @@ func _build_ui() -> void:
 	send.pressed.connect(_on_send_pressed)
 	_send_btn = send
 	bar.add_child(_send_btn)
+	# Left: + / model / Auto. Right: usage, mic and send together.
+	_model_select.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_model_select.clip_text = false
+	bar.move_child(_auto_approve, _model_select.get_index() + 1)
+	var push := Control.new()
+	push.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	push.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar.add_child(push)
+	bar.move_child(push, _auto_approve.get_index() + 1)
 	_prompt.text_changed.connect(_update_send_button)
 	_stop_btn = _send_btn  # one button: send when idle, stop while running
 	_update_send_button()
