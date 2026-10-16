@@ -46,6 +46,7 @@ func run(p: EditorPlugin) -> void:
 	await _test_dock_flow()
 	await _test_dock_stop()
 	await _test_continue_and_update_guard()
+	await _test_long_message_collapse()
 	await _test_fix_errors_flow()
 	await _test_acceptance_chat()
 	await _test_image_attachments()
@@ -236,6 +237,31 @@ func _test_fetch_models() -> void:
 
 func _buttons(dock: Control, text: String) -> Array:
 	return dock._messages.find_children("*", "Button", true, false).filter(func(b: Button) -> bool: return b.text == text and not b.is_queued_for_deletion())
+
+
+func _test_long_message_collapse() -> void:
+	print("
+-- long messages collapse")
+	var dock: Control = plugin.dock
+	dock._new_chat()
+	dock._messages.clear_messages()
+	dock._messages.add_user("line one
+
+" + "a long request with many words that wraps over several lines in the narrow dock ".repeat(6))
+	dock._messages.add_user("short")
+	for i in 10:
+		await plugin.get_tree().process_frame
+	var long_b = dock._messages.get_child(0)
+	var short_b = dock._messages.get_child(1)
+	check(long_b.is_collapsed() and long_b._label.custom_minimum_size.y > 0.0 and not long_b._label.fit_content, "long message is clamped with a Show more chevron")
+	check(not short_b._toggle.visible, "short message has no chevron")
+	long_b._toggle.pressed.emit()
+	await plugin.get_tree().process_frame
+	check(not long_b.is_collapsed() and long_b._label.fit_content, "chevron expands the whole message")
+	long_b._toggle.pressed.emit()
+	await plugin.get_tree().process_frame
+	check(long_b.is_collapsed(), "and collapses it again")
+	dock._new_chat()
 
 
 func _test_continue_and_update_guard() -> void:

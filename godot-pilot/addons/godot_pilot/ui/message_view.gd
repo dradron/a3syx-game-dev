@@ -219,9 +219,13 @@ static func markdown_to_bbcode(md: String) -> String:
 ## Right-aligned rounded bubble that shrinks to short text and wraps long text at ~85% width.
 class UserBubble:
 	extends HBoxContainer
+	## Long messages are clamped to this many lines, with a chevron to expand or collapse.
+	const COLLAPSED_LINES := 5
 	var _label: RichTextLabel
 	var _plain := ""
 	var _scale := 1.0
+	var _collapsed := true
+	var _toggle: ChevronButton
 
 	func setup(text: String, attachments: Array, scale: float, images: Array = []) -> void:
 		_scale = scale
@@ -264,7 +268,19 @@ class UserBubble:
 			att.add_theme_font_size_override("font_size", int(11 * scale))
 			att.add_theme_color_override("font_color", Color(0.6, 0.66, 0.76))
 			col.add_child(att)
+		# Expand / collapse chevron, bottom right, only shown for long messages.
+		var bar := HBoxContainer.new()
+		col.add_child(bar)
+		var push := Control.new()
+		push.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		bar.add_child(push)
+		_toggle = ChevronButton.new()
+		_toggle.setup(scale)
+		_toggle.visible = false
+		_toggle.pressed.connect(func() -> void: set_collapsed(not _collapsed))
+		bar.add_child(_toggle)
 		resized.connect(_fit)
+		_label.resized.connect(_apply_collapse)
 
 	## Width = the text's natural width, capped at 85% of the transcript.
 	func _fit() -> void:
@@ -278,6 +294,65 @@ class UserBubble:
 		var w := minf(widest + 6 * _scale, size.x * 0.85 - 24 * _scale)
 		if absf(_label.custom_minimum_size.x - w) > 1.0:
 			_label.custom_minimum_size.x = w
+		_apply_collapse.call_deferred()
+
+	func set_collapsed(on: bool) -> void:
+		_collapsed = on
+		_apply_collapse()
+
+	func is_collapsed() -> bool:
+		return _collapsed and _toggle.visible
+
+	## Clamps the text to COLLAPSED_LINES when it is longer, otherwise shows it all.
+	func _apply_collapse() -> void:
+		if _label == null or not _label.visible:
+			return
+		var font := _label.get_theme_font("normal_font")
+		var fs := _label.get_theme_font_size("normal_font_size")
+		var line := font.get_height(fs) + _label.get_theme_constant("line_separation")
+		var limit := roundf(line * COLLAPSED_LINES)
+		# Cut exactly where the next visual line starts, so no half line peeks out.
+		if _label.get_line_count() > COLLAPSED_LINES:
+			limit = roundf(_label.get_line_offset(COLLAPSED_LINES))
+		var full := float(_label.get_content_height())
+		var long := full > limit + line * 0.5
+		_toggle.visible = long
+		_toggle.expanded = not _collapsed
+		_toggle.tooltip_text = "Show less" if not _collapsed else "Show more"
+		var clamped := long and _collapsed
+		if _label.fit_content == clamped or (clamped and absf(_label.custom_minimum_size.y - limit) > 0.5):
+			_label.fit_content = not clamped
+			_label.clip_contents = clamped
+			_label.custom_minimum_size.y = limit if clamped else 0.0
+
+
+## Small drawn chevron: down = show more, up = show less.
+class ChevronButton:
+	extends Button
+	var expanded := false:
+		set(v):
+			expanded = v
+			queue_redraw()
+	var s := 1.0
+
+	func setup(scale: float) -> void:
+		s = scale
+		flat = true
+		text = ""
+		focus_mode = Control.FOCUS_NONE
+		custom_minimum_size = Vector2(20, 14) * scale
+		for state in ["normal", "hover", "pressed", "disabled", "focus", "hover_pressed"]:
+			add_theme_stylebox_override(state, StyleBoxEmpty.new())
+		mouse_entered.connect(queue_redraw)
+		mouse_exited.connect(queue_redraw)
+
+	func _draw() -> void:
+		var c := (size * 0.5).floor()
+		var w := maxf(1.0, roundf(1.5 * s))
+		var hw := roundf(4.0 * s)
+		var hh := roundf(2.5 * s) * (-1.0 if expanded else 1.0)
+		var ink := Color(1, 1, 1, 0.9 if is_hovered() else 0.55)
+		draw_polyline(PackedVector2Array([c + Vector2(-hw, -hh), c + Vector2(0, hh), c + Vector2(hw, -hh)]), ink, w, true)
 
 
 # ---------------------------------------------------------------- reply
