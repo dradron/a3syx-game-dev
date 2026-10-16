@@ -78,9 +78,10 @@ func set_working(on: bool, text: String = "Working…") -> void:
 		_working = null
 
 
-func set_working_text(text: String) -> void:
+func set_working_text(text: String, meta: String = "") -> void:
 	if _working != null:
 		_working.set_text(text)
+		_working.set_meta_text(meta)
 
 
 func add_user(text: String, attachments: Array = [], images: Array = []) -> void:
@@ -673,6 +674,7 @@ class WorkingRow:
 	const SPIN := ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
 	var _spin: Label
 	var _label: Label
+	var _meta: Label  # elapsed time and tokens, dimmer, after the phase
 
 	func setup(scale: float) -> void:
 		add_theme_constant_override("separation", int(4 * scale))
@@ -685,9 +687,16 @@ class WorkingRow:
 		_label.add_theme_font_size_override("font_size", int(12 * scale))
 		_label.add_theme_color_override("font_color", MUTED)
 		add_child(_label)
+		_meta = Label.new()
+		_meta.add_theme_font_size_override("font_size", int(11 * scale))
+		_meta.add_theme_color_override("font_color", Color(MUTED, MUTED.a * 0.7))
+		add_child(_meta)
 
 	func set_text(t: String) -> void:
 		_label.text = t
+
+	func set_meta_text(t: String) -> void:
+		_meta.text = ("  ·  " + t) if t != "" else ""
 
 	func _process(_delta: float) -> void:
 		_spin.text = SPIN[(Time.get_ticks_msec() / 90) % SPIN.size()]

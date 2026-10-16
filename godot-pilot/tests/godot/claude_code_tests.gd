@@ -74,7 +74,7 @@ func run(p: EditorPlugin) -> void:
 	var last: Dictionary = dock.agent.history[-1] if not dock.agent.history.is_empty() else {}
 	check(last.get("role") == "assistant" and str(last.content[0].text).length() > 0, "assistant reply streamed", last)
 	check(dock.agent.claude_code.session_id != "", "session id kept for follow-ups")
-	check(dock._footer.text.contains("Claude subscription"), "footer shows subscription mode", dock._footer.text)
+	check(not dock._status_row.visible and dock._model_select.tooltip_text.contains("Claude subscription"), "idle: no status line, model tooltip names the subscription", dock._model_select.tooltip_text)
 
 	print("\n-- follow-up with an approval")
 	Settings.set_value("auto_approve", false)

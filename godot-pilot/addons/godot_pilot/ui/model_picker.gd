@@ -150,6 +150,7 @@ class Popover:
 		items = p_items
 		selected = p_selected
 		s = scale
+		set_meta("godot_pilot_ui", true)  # chat_dock.gd gives its buttons the pointing-hand cursor
 		top_level = true
 		z_index = 100
 		mouse_filter = Control.MOUSE_FILTER_STOP

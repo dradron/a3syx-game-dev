@@ -41,7 +41,8 @@ var _prompt: TextEdit
 var _send_btn: Button
 var _stop_btn: Button
 var _auto_approve: Button
-var _footer: Label  # status line: model info when idle, activity while running
+var _footer: Label  # status line: activity while running (hidden when idle)
+var _status_row: HBoxContainer
 var _conn_dot: Label
 var _spinner: Label
 var _status_meta: Label
@@ -75,6 +76,10 @@ func _ready() -> void:
 	_scale = EditorInterface.get_editor_scale()
 	custom_minimum_size = Vector2(300, 300) * _scale
 	_build_ui()
+	# Pointing-hand cursor on everything clickable, including buttons created later (tool
+	# cards, Copy buttons, approvals, settings) and the popovers opened from the dock.
+	_apply_pointer_cursor(self)
+	get_tree().node_added.connect(_on_node_added)
 	agent = AgentLoop.new(plugin.registry, plugin.executor, get_tree())
 	agent.plugin = plugin
 	agent.turn_started.connect(_on_turn_started)
@@ -112,7 +117,31 @@ func _ready() -> void:
 	_restore_last_chat()
 
 
+## Marks a popover (which lives outside the dock) as part of GodotPilot's UI.
+const UI_META := "godot_pilot_ui"
+
+
+func _apply_pointer_cursor(root: Node) -> void:
+	if root is BaseButton:
+		(root as Control).mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	for c in root.get_children():
+		_apply_pointer_cursor(c)
+
+
+func _on_node_added(n: Node) -> void:
+	if not n is BaseButton:
+		return
+	var p := n
+	while p != null:
+		if p == self or p.has_meta(UI_META):
+			(n as Control).mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+			return
+		p = p.get_parent()
+
+
 func shutdown() -> void:
+	if get_tree() != null and get_tree().node_added.is_connected(_on_node_added):
+		get_tree().node_added.disconnect(_on_node_added)
 	_close_history()
 	if agent != null:
 		_save_chat()
@@ -215,7 +244,9 @@ func _build_ui() -> void:
 	add_child(status_box)
 	var status_row := HBoxContainer.new()
 	status_row.add_theme_constant_override("separation", int(6 * _scale))
+	status_row.visible = false
 	status_box.add_child(status_row)
+	_status_row = status_row
 	_spinner = Label.new()
 	_spinner.visible = false
 	_spinner.add_theme_color_override("font_color", _color("accent_color", Color(0.45, 0.65, 1.0)))
@@ -354,7 +385,8 @@ func _on_send_pressed() -> void:
 		_send()
 
 
-## Idle status line: provider and exact model. While running, _process shows the activity.
+## Connection dot and usage; the status line itself only shows while running (the model
+## picker already names the model).
 func _update_footer() -> void:
 	if _footer == null:
 		return
@@ -369,12 +401,9 @@ func _update_footer() -> void:
 	_update_usage()
 	if agent != null and agent.running:
 		return
-	var label := pretty_model(shown) if shown != "" else p
-	if p == "claude_code":
-		label = "Claude subscription · " + label
-	_footer.text = label
-	_footer.tooltip_text = "Provider: %s\nModel: %s\nMCP bridge: %s" % [p, shown, bridge_status]
+	_footer.text = ""
 	_status_meta.text = ""
+	_status_row.visible = false
 
 
 ## "claude-opus-5-5" -> "Claude Opus 5.5"; other ids are returned unchanged.
@@ -441,13 +470,13 @@ func _process(_delta: float) -> void:
 		return
 	var elapsed := (Time.get_ticks_msec() - _run_started) / 1000
 	_spinner.text = SPINNER[(Time.get_ticks_msec() / 90) % SPINNER.size()]
-	_footer.text = _phase_label(_phase)
-	_messages.set_working_text(_phase_label(_phase))
-	_footer.tooltip_text = "GodotPilot is %s" % _phase
 	var meta := "%d:%02d" % [elapsed / 60, elapsed % 60]
 	if _run_tokens > 0:
 		meta += "  ↓ %s%s tokens" % ["~" if _run_tokens_estimated else "", _format_count(_run_tokens)]
+	# One activity indicator: the working row in the transcript (the status line stays hidden).
+	_footer.text = _phase_label(_phase)
 	_status_meta.text = meta
+	_messages.set_working_text(_phase_label(_phase), meta)
 
 
 ## Short status phrase that fits a narrow dock; the detail goes in the tooltip.
@@ -910,7 +939,7 @@ func _refresh_models(extra: Array = []) -> void:
 		_model_select.add_item(FETCH_MODELS_ITEM)
 	var idx := models.find(current)
 	_model_select.select(idx if idx >= 0 else 0)
-	_model_select.tooltip_text = ("Model: %s (%s)" % [_model_version(p, current), current]) if p == "claude_code" else "Model: " + current
+	_model_select.tooltip_text = ("Model: %s (%s), Claude subscription" % [_model_version(p, current), current]) if p == "claude_code" else "Model: " + current
 	_update_footer()
 
 
