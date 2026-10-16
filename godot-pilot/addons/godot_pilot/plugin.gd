@@ -38,6 +38,10 @@ const TOOL_GROUPS := [
 	preload("tools/audio_tools.gd"),
 	preload("tools/node_extra_tools.gd"),
 	preload("tools/code_tools.gd"),
+	preload("tools/import_tools.gd"),
+	preload("tools/project_health_tools.gd"),
+	preload("tools/export_preset_tools.gd"),
+	preload("tools/csharp_tools.gd"),
 	preload("tools/meta_tools.gd"),
 ]
 
