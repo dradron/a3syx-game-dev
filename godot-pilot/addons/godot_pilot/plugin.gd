@@ -30,6 +30,9 @@ const TOOL_GROUPS := [
 	preload("tools/tilemap_tools.gd"),
 	preload("tools/animation_tools.gd"),
 	preload("tools/build_tools.gd"),
+	preload("tools/gridmap_tools.gd"),
+	preload("tools/navigation_tools.gd"),
+	preload("tools/shape_tools.gd"),
 	preload("tools/meta_tools.gd"),
 ]
 
