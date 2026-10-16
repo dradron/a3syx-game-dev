@@ -78,6 +78,26 @@ func set_working(on: bool, text: String = "Working…") -> void:
 		_working = null
 
 
+## A small line under the agent's last reply: "✓ Done in 1m 23s · 3.2k tokens".
+func add_run_summary(text: String, ok: bool) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", int(6 * _scale))
+	var mark := Label.new()
+	mark.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
+	mark.custom_minimum_size.x = 10 * _scale
+	mark.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	mark.text = "✓" if ok else "■"
+	mark.add_theme_font_size_override("font_size", int(11 * _scale))
+	mark.add_theme_color_override("font_color", Color(0.45, 0.8, 0.55) if ok else Color(0.85, 0.6, 0.45))
+	row.add_child(mark)
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", int(11 * _scale))
+	l.add_theme_color_override("font_color", MUTED)
+	row.add_child(l)
+	_append(row)
+
+
 func set_working_text(text: String, meta: String = "") -> void:
 	if _working != null:
 		_working.set_text(text)
@@ -385,6 +405,7 @@ class ToolCard:
 	var _status := "pending"
 	var _awaiting := false
 	var _hint := ""
+	var args: Dictionary = {}
 
 	func setup(p_id: String, p_name: String, p_source: String, scale: float) -> void:
 		call_id = p_id
@@ -392,18 +413,23 @@ class ToolCard:
 		source = p_source
 		add_theme_constant_override("separation", int(3 * scale))
 		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", int(3 * scale))
+		row.add_theme_constant_override("separation", int(4 * scale))
 		add_child(row)
 		status_label = Label.new()
-		status_label.custom_minimum_size.x = 11 * scale
+		status_label.custom_minimum_size.x = 10 * scale
 		status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		status_label.add_theme_stylebox_override("normal", StyleBoxEmpty.new())  # the editor theme pads labels
 		status_label.mouse_filter = Control.MOUSE_FILTER_STOP
 		row.add_child(status_label)
 		header = Button.new()
 		header.flat = true
 		header.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		header.clip_text = true
+		# Wrap long descriptions instead of cutting them off (Button wrapping exists from 4.3 on).
+		if "autowrap_mode" in header:
+			header.set("autowrap_mode", TextServer.AUTOWRAP_WORD_SMART)
+		else:
+			header.clip_text = true
 		header.focus_mode = Control.FOCUS_NONE
 		header.add_theme_font_size_override("font_size", int(12 * scale))
 		header.add_theme_color_override("font_color", MUTED)
@@ -412,6 +438,8 @@ class ToolCard:
 		var tight := StyleBoxEmpty.new()
 		tight.content_margin_top = 1 * scale
 		tight.content_margin_bottom = 1 * scale
+		tight.content_margin_left = 0
+		tight.content_margin_right = 0
 		for state in ["normal", "hover", "pressed", "focus", "hover_pressed"]:
 			header.add_theme_stylebox_override(state, tight)
 		header.pressed.connect(_toggle)
@@ -472,15 +500,16 @@ class ToolCard:
 		set_status("pending")
 		_refresh_header()
 
-	func set_arguments(args: Variant) -> void:
-		var s := JSON.stringify(args, "  ")
+	func set_arguments(p_args: Variant) -> void:
+		var s := JSON.stringify(p_args, "  ")
 		if s.length() > ARG_PREVIEW_CHARS:
 			s = s.left(ARG_PREVIEW_CHARS) + "\n…"
 		args_label.text = "[color=#8e97a8]Arguments[/color]\n[code]%s[/code]" % s.replace("[", "[lb]")
-		if typeof(args) == TYPE_DICTIONARY:
+		if typeof(p_args) == TYPE_DICTIONARY:
+			args = p_args
 			for key in ["path", "node_path", "scene_path", "dir", "glob", "type", "class_name", "name", "target"]:
-				if args.has(key):
-					_hint = str(args[key])
+				if p_args.has(key):
+					_hint = str(p_args[key])
 					break
 		_refresh_header()
 
@@ -550,15 +579,204 @@ class ToolCard:
 
 	func _refresh_header() -> void:
 		var origin := "MCP · " if source == "mcp" else ""
-		var hint := ("  " + _hint) if _hint != "" else ""
 		var arrow := "  ▾" if body.visible else "  ▸"
-		header.text = "%s%s%s%s" % [origin, tool_name, hint, arrow]
+		header.text = "%s%s%s" % [origin, describe(), arrow]
 		header.tooltip_text = "%s (%s). Click to show the arguments and result." % [tool_name, _status]
+
+	## The call in plain words for its status, e.g. "Editing hud.gd".
+	func describe() -> String:
+		return ToolText.describe(tool_name, args, _status)
+
+
+# ---------------------------------------------------------------- plain-language tool lines
+
+## Turns tool calls into short plain sentences for the transcript: "Read player.gd",
+## "Editing hud.gd", "Set position on Player", "Searched for "jump"". Tools without a
+## special case are phrased from their name (tilemap_set_cells -> "Set tilemap cells").
+class ToolText:
+	## first word of a tool name -> [base, -ing, past]
+	const VERBS := {
+		"read": ["Read", "Reading", "Read"], "get": ["Check", "Checking", "Checked"],
+		"list": ["List", "Listing", "Listed"], "find": ["Find", "Finding", "Found"],
+		"search": ["Search", "Searching", "Searched"], "set": ["Set", "Setting", "Set"],
+		"add": ["Add", "Adding", "Added"], "create": ["Create", "Creating", "Created"],
+		"remove": ["Remove", "Removing", "Removed"], "delete": ["Delete", "Deleting", "Deleted"],
+		"rename": ["Rename", "Renaming", "Renamed"], "move": ["Move", "Moving", "Moved"],
+		"copy": ["Copy", "Copying", "Copied"], "duplicate": ["Duplicate", "Duplicating", "Duplicated"],
+		"run": ["Run", "Running", "Ran"], "stop": ["Stop", "Stopping", "Stopped"],
+		"validate": ["Check", "Checking", "Checked"], "check": ["Check", "Checking", "Checked"],
+		"edit": ["Edit", "Editing", "Edited"], "write": ["Write", "Writing", "Wrote"],
+		"attach": ["Attach", "Attaching", "Attached"], "connect": ["Connect", "Connecting", "Connected"],
+		"disconnect": ["Disconnect", "Disconnecting", "Disconnected"], "save": ["Save", "Saving", "Saved"],
+		"open": ["Open", "Opening", "Opened"], "close": ["Close", "Closing", "Closed"],
+		"capture": ["Capture", "Capturing", "Captured"], "fetch": ["Fetch", "Fetching", "Fetched"],
+		"generate": ["Generate", "Generating", "Generated"], "install": ["Install", "Installing", "Installed"],
+		"export": ["Export", "Exporting", "Exported"], "reimport": ["Reimport", "Reimporting", "Reimported"],
+		"refresh": ["Refresh", "Refreshing", "Refreshed"], "scaffold": ["Scaffold", "Scaffolding", "Scaffolded"],
+		"setup": ["Set up", "Setting up", "Set up"], "make": ["Make", "Making", "Made"],
+		"change": ["Change", "Changing", "Changed"], "clear": ["Clear", "Clearing", "Cleared"],
+		"build": ["Build", "Building", "Built"], "bake": ["Bake", "Baking", "Baked"],
+		"fit": ["Fit", "Fitting", "Fitted"], "focus": ["Focus", "Focusing", "Focused"],
+		"look": ["Aim", "Aiming", "Aimed"], "select": ["Select", "Selecting", "Selected"],
+		"replace": ["Replace", "Replacing", "Replaced"], "send": ["Send", "Sending", "Sent"],
+		"call": ["Call", "Calling", "Called"], "eval": ["Evaluate", "Evaluating", "Evaluated"],
+		"wait": ["Wait for", "Waiting for", "Waited for"], "watch": ["Watch", "Watching", "Watched"],
+		"pause": ["Pause", "Pausing", "Paused"], "convert": ["Convert", "Converting", "Converted"],
+		"group": ["Group", "Grouping", "Grouped"], "fill": ["Fill", "Filling", "Filled"],
+		"erase": ["Erase", "Erasing", "Erased"], "paint": ["Paint", "Painting", "Painted"],
+		"reload": ["Reload", "Reloading", "Reloaded"], "instance": ["Instance", "Instancing", "Instanced"],
+		"reparent": ["Reparent", "Reparenting", "Reparented"], "commit": ["Commit", "Committing", "Committed"],
+		"push": ["Push", "Pushing", "Pushed"], "pull": ["Pull", "Pulling", "Pulled"],
+	}
+	## Objects that the target replaces: "Read player.gd" rather than "Read file player.gd".
+	const GENERIC := ["file", "files", "script", "scene", "node", "folder", "resource", "texture", "url", ""]
+	const TARGET_KEYS := ["path", "dir", "scene_path", "file", "script", "node_path", "from", "query", "url", "name", "preset", "animation", "action", "group", "type", "target"]
+
+	## The tense to use for a card status.
+	static func tense(status: String) -> int:
+		match status:
+			"running", "pending", "awaiting approval":
+				return 1
+			"done":
+				return 2
+		return 0
+
+	## {verb: [base, ing, past], object: String, target: String} for one call.
+	static func parts(tool: String, args: Dictionary) -> Dictionary:
+		var words := tool.split("_")
+		var verb: Array = []
+		var rest: Array = []
+		if words[0] == "git":
+			verb = ["Run", "Running", "Ran"]
+			rest = ["git"] + Array(words.slice(1))
+		elif words[0] == "game" and words.size() > 1:
+			for i in range(1, words.size()):
+				if verb.is_empty() and VERBS.has(words[i]):
+					verb = VERBS[words[i]]
+				else:
+					rest.append(words[i])
+			rest.append("in the game")
+		else:
+			for w in words:
+				if verb.is_empty() and VERBS.has(w):
+					verb = VERBS[w]
+				else:
+					rest.append(w)
+		if verb.is_empty():
+			verb = ["Use", "Using", "Used"]
+			rest = Array(words)
+		# Searches read better by their query: 'Searched for "jump"'.
+		if verb[0] == "Search" and typeof(args.get("query")) == TYPE_STRING:
+			return {"verb": verb, "object": "", "target": "for \"%s\"" % str(args.query).left(40)}
+		return {"verb": verb, "object": " ".join(rest), "target": target_of(args)}
+
+	static func target_of(args: Dictionary) -> String:
+		for k in TARGET_KEYS:
+			if args.has(k) and typeof(args[k]) == TYPE_STRING and str(args[k]) != "":
+				var v := str(args[k])
+				if k == "query":
+					return "\"%s\"" % v.left(40)
+				if v == "res://":
+					return "the project"
+				if v.begins_with("res://") or v.begins_with("user://"):
+					return v.trim_suffix("/").get_file() if v.trim_suffix("/").get_file() != "" else v
+				if k in ["node_path", "path"] and (v == "." or v == ""):
+					return "the scene root"
+				if k in ["node_path", "path"] and v.contains("/"):
+					return v.get_file()
+				return v.left(48)
+		if args.has("paths") and typeof(args.paths) == TYPE_ARRAY and not (args.paths as Array).is_empty():
+			var first := str(args.paths[0])
+			var name := first.get_file() if first.contains("/") else first
+			return name + ("" if args.paths.size() == 1 else " +%d more" % (args.paths.size() - 1))
+		return ""
+
+	## One call as a sentence, e.g. "Editing hud.gd", "Couldn't read player.gd".
+	static func describe(tool: String, args: Dictionary, status: String) -> String:
+		var t := tense(status)
+		match tool:
+			"set_node_property":
+				var props: Array = (args.properties as Dictionary).keys() if typeof(args.get("properties")) == TYPE_DICTIONARY else []
+				if args.has("property"):
+					props.push_front(str(args.property))
+				var what := ", ".join(props.slice(0, 3)) if not props.is_empty() else "properties"
+				return _fail_or(t, ["Set", "Setting", "Set"][t] + " %s on %s" % [what, target_of(args) if target_of(args) != "" else "a node"], status)
+			"add_node":
+				var type := str(args.get("type", "node"))
+				var nm := str(args.get("name", ""))
+				return _fail_or(t, ["Add", "Adding", "Added"][t] + " " + type + (" \"%s\"" % nm if nm != "" else ""), status)
+			"run_current_scene":
+				return _fail_or(t, ["Run", "Running", "Ran"][t] + " the current scene", status)
+			"run_project":
+				return _fail_or(t, ["Run", "Running", "Ran"][t] + " the game", status)
+			"get_open_scene":
+				return _fail_or(t, ["Check", "Checking", "Checked"][t] + " the open scene", status)
+		var p := parts(tool, args)
+		var obj: String = p.object
+		var target: String = p.target
+		var text: String = p.verb[t]
+		if target != "" and obj in GENERIC:
+			text += " " + target
+		elif target != "":
+			text += " %s (%s)" % [obj, target]
+		elif obj != "":
+			text += " " + obj
+		return _fail_or(t, text, status)
+
+	static func _fail_or(t: int, text: String, status: String) -> String:
+		if status == "failed":
+			return "Couldn't " + text.substr(0, 1).to_lower() + text.substr(1)
+		if status == "rejected":
+			return "Skipped: " + text
+		return text
+
+	## A run of calls in one line: "Read player.gd, hud.gd · Edited 8 files · Searched for "jump"".
+	static func summarize(calls: Array) -> String:
+		var order: Array = []
+		var groups := {}  # key -> {verb_past, object, targets: Array, count}
+		for c: Dictionary in calls:
+			var tool := str(c.name)
+			if tool in ["run_current_scene", "run_project", "get_open_scene"]:
+				# Fixed phrases ("Ran the current scene"), counted when repeated.
+				var phrase := describe(tool, {}, "done")
+				if not groups.has(phrase):
+					order.append(phrase)
+					groups[phrase] = {"verb": phrase, "object": "", "targets": [], "count": 0, "generic": true}
+				groups[phrase].count += 1
+				continue
+			var p := parts(tool, c.get("args", {}))
+			var obj: String = p.object if not p.object in GENERIC else ""
+			var key: String = p.verb[2] + "|" + obj
+			if not groups.has(key):
+				order.append(key)
+				groups[key] = {"verb": p.verb[2], "object": obj, "targets": [], "count": 0, "generic": p.object in GENERIC}
+			var g: Dictionary = groups[key]
+			g.count += 1
+			if p.target != "" and not p.target in g.targets:
+				g.targets.append(p.target)
+		var out := PackedStringArray()
+		for key in order:
+			var g: Dictionary = groups[key]
+			var line: String = g.verb
+			if g.object != "":
+				line += " " + g.object
+			var targets: Array = g.targets
+			var listed := ""
+			if targets.size() > 2:
+				listed = "%s, %s +%d more" % [targets[0], targets[1], targets.size() - 2]
+			elif not targets.is_empty():
+				listed = ", ".join(targets)
+			if listed != "":
+				line += (" (%s)" % listed) if g.object != "" else " " + listed
+			elif g.count > 1:
+				line += " ×%d" % g.count
+			out.append(line)
+		return "  ·  ".join(out)
 
 
 # ---------------------------------------------------------------- tool group
 
-## One collapsible line for a run of consecutive tool calls: "✓  list_files ×12, read_file  ▸".
+## One collapsible line for a run of consecutive tool calls: "✓ Read player.gd · Edited 3 files ▸".
 ## Opens by itself when a call inside needs approval.
 class ToolGroup:
 	extends VBoxContainer
@@ -574,17 +792,22 @@ class ToolGroup:
 	func setup(scale: float) -> void:
 		add_theme_constant_override("separation", int(3 * scale))
 		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", int(3 * scale))
+		row.add_theme_constant_override("separation", int(4 * scale))
 		add_child(row)
 		status_label = Label.new()
-		status_label.custom_minimum_size.x = 11 * scale
+		status_label.custom_minimum_size.x = 10 * scale
 		status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		status_label.add_theme_stylebox_override("normal", StyleBoxEmpty.new())  # the editor theme pads labels
 		row.add_child(status_label)
 		header = Button.new()
 		header.flat = true
 		header.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		header.clip_text = true
+		# Wrap long descriptions instead of cutting them off (Button wrapping exists from 4.3 on).
+		if "autowrap_mode" in header:
+			header.set("autowrap_mode", TextServer.AUTOWRAP_WORD_SMART)
+		else:
+			header.clip_text = true
 		header.focus_mode = Control.FOCUS_NONE
 		header.add_theme_font_size_override("font_size", int(12 * scale))
 		header.add_theme_color_override("font_color", MUTED)
@@ -593,6 +816,8 @@ class ToolGroup:
 		var tight := StyleBoxEmpty.new()
 		tight.content_margin_top = 1 * scale
 		tight.content_margin_bottom = 1 * scale
+		tight.content_margin_left = 0
+		tight.content_margin_right = 0
 		for state in ["normal", "hover", "pressed", "focus", "hover_pressed"]:
 			header.add_theme_stylebox_override(state, tight)
 		header.pressed.connect(func() -> void: set_expanded(not _expanded))
@@ -643,10 +868,15 @@ class ToolGroup:
 					waiting = true
 				"running", "pending":
 					_busy = true
-		var parts := PackedStringArray()
-		for n in order:
-			parts.append(n if counts[n] == 1 else "%s ×%d" % [n, counts[n]])
-		var summary := ", ".join(parts)
+		var calls: Array = []
+		var current := ""
+		for c in cards:
+			calls.append({"name": c.tool_name, "args": c.args})
+			if c.get_status() in ["running", "awaiting approval"]:
+				current = c.describe()
+		var summary := ToolText.summarize(calls)
+		if current != "":
+			summary = current + "…"
 		if failed > 0:
 			summary += "  ·  %d failed" % failed
 		header.text = "%s  %s" % [summary, "▾" if _expanded else "▸"]
@@ -679,7 +909,8 @@ class WorkingRow:
 	func setup(scale: float) -> void:
 		add_theme_constant_override("separation", int(4 * scale))
 		_spin = Label.new()
-		_spin.custom_minimum_size.x = 11 * scale
+		_spin.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
+		_spin.custom_minimum_size.x = 10 * scale
 		_spin.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		_spin.add_theme_color_override("font_color", Color(0.45, 0.68, 1.0))
 		add_child(_spin)

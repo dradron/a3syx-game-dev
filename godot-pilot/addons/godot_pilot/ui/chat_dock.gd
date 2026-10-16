@@ -1186,13 +1186,44 @@ func _on_notice(text: String, is_error: bool) -> void:
 	_scroll_to_end()
 
 
-func _on_finished(_reason: String) -> void:
+func _on_finished(reason: String) -> void:
 	if _bubble != null:
 		_bubble.finish()
 	_bubble = null
+	# How the run ended and how long it took, kept on the last message so it survives reloads.
+	var run := {"reason": reason, "seconds": (Time.get_ticks_msec() - _run_started) / 1000.0, "tokens": _run_tokens}
+	if agent != null and not agent.history.is_empty():
+		agent.history[-1]["_run"] = run
+	_show_run_summary(run)
 	_set_running(false)
 	_save_chat()
 	_refresh_models()
+
+
+func _show_run_summary(run: Dictionary) -> void:
+	var took := format_duration(float(run.get("seconds", 0.0)))
+	var reason := str(run.get("reason", "done"))
+	var text: String = {
+		"done": "Done in %s",
+		"cancelled": "Stopped after %s",
+		"error": "Failed after %s",
+		"limit": "Paused at the step limit after %s",
+		"refusal": "Declined after %s",
+	}.get(reason, "Finished in %s") % took
+	var tokens := int(run.get("tokens", 0))
+	if tokens > 0:
+		text += "  ·  %s tokens" % _format_count(tokens)
+	_messages.add_run_summary(text, reason == "done")
+
+
+## 8 -> "8s", 83 -> "1m 23s", 3720 -> "1h 2m".
+static func format_duration(seconds: float) -> String:
+	var s := int(round(seconds))
+	if s < 60:
+		return "%ds" % s
+	if s < 3600:
+		return "%dm %02ds" % [s / 60, s % 60]
+	return "%dh %dm" % [s / 3600, (s % 3600) / 60]
 
 
 ## Approval requests come from the executor for both chat and MCP calls.
@@ -1488,6 +1519,8 @@ func _render_history(history: Array) -> void:
 						card.set_arguments(b.get("input", {}))
 			if bubble != null:
 				bubble.finish()
+		if typeof(m.get("_run")) == TYPE_DICTIONARY:
+			_show_run_summary(m._run)
 
 
 # ---------------------------------------------------------------- Claude subscription mode

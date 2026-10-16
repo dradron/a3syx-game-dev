@@ -19,7 +19,7 @@ const STYLE_CONCISE := """
 Reply style: concise and direct.
 - Lead with the answer or the result. No greetings, no restating the request, no "I'll now..." or "Great question" lines.
 - While working, write nothing between tool calls unless something needs the user's attention; at most one short sentence.
-- When you finish, confirm in one or two sentences what changed. Use a short bullet list only when several files or nodes changed. Don't explain how you did it unless asked.
+- When a task is finished, your final message must begin with "**Done.**" followed by one or two sentences on what changed (a short bullet list only when several files or nodes changed) and anything the user still has to do. If you could not finish, begin with "**Not done:**" and say what blocked you. Don't explain how you did it unless asked, and don't state how long it took (the dock shows the duration).
 - Answer questions directly in a few sentences. Show code only when the code is the answer.
 - For comparisons (options, settings, before/after, pros and cons) use a small Markdown table: 2-4 columns, short cells, since the chat panel is narrow.
 - Don't offer extra options or follow-up ideas unless the user asks or something blocks the task."""
@@ -27,7 +27,7 @@ const STYLE_DETAILED := """
 
 Reply style: detailed.
 - Before a larger step, say in one sentence what you are about to do.
-- When you finish, summarise what changed in short bullet points (scenes, nodes, scripts, files) with a brief reason for each, plus anything the user still needs to do.
+- When a task is finished, begin your final message with "**Done.**" and summarise what changed in short bullet points (scenes, nodes, scripts, files) with a brief reason for each, plus anything the user still needs to do. If you could not finish, begin with "**Not done:**" and explain what blocked you. The dock shows the duration, so don't state it.
 - Use Markdown tables for comparisons; keep them to a few columns because the chat panel is narrow."""
 const SYSTEM_PROMPT_PATH := "system_prompt.md"
 

@@ -242,12 +242,21 @@ func _test_dock_flow() -> void:
 	var card: Variant = await _wait_for_awaiting_card(dock)
 	check(card != null, "approval card shown for a write tool")
 	if card != null:
-		check(card.header.text.contains("add_node"), "card names the tool", card.header.text)
+		check(card.header.text.contains("Sprite2D") and card.header.tooltip_text.contains("add_node"), "card says what it does in plain words", card.header.text)
 		card.resolve("approve")
 	await _wait_idle(dock)
 	check(root().has_node("MockSprite"), "approved call ran")
 	var saved := DirAccess.get_files_at("user://godot_pilot/chats")
 	check(saved.size() >= 1, "chat history saved", saved)
+	var last_msg: Dictionary = dock.agent.history[-1]
+	check(typeof(last_msg.get("_run")) == TYPE_DICTIONARY and last_msg._run.reason == "done" and float(last_msg._run.seconds) >= 0.0, "run outcome and duration recorded", last_msg.get("_run"))
+	var done_rows := func() -> int:
+		return dock._messages.find_children("*", "Label", true, false).filter(func(l: Label) -> bool: return l.text.begins_with("Done in ")).size()
+	check(done_rows.call() == 1, "'Done in …' shown under the reply")
+	check(dock.format_duration(8.2) == "8s" and dock.format_duration(83) == "1m 23s" and dock.format_duration(3720) == "1h 2m", "duration format")
+	dock._load_chat_file("user://godot_pilot/chats/%s.json" % dock._chat_id)
+	await plugin.get_tree().process_frame
+	check(done_rows.call() == 1, "'Done in …' shown again when the chat is reopened")
 	var undo := plugin.get_undo_redo()
 	undo.get_history_undo_redo(undo.get_object_history_id(root())).undo()
 	check(not root().has_node("MockSprite"), "Ctrl+Z (undo) reverts the agent's change")
@@ -404,7 +413,24 @@ func _test_tool_grouping() -> void:
 	var g: MessageView.ToolGroup = groups[0]
 	check(g.cards.size() == 8, "all 8 calls are inside the group", g.cards.size())
 	check(not g.is_expanded() and not g.list.get_parent().visible, "collapsed by default")
-	check(g.header.text.contains("list_files ×7") and g.header.text.contains("read_file"), "summary names the tools", g.header.text)
+	check(g.header.text.begins_with("Listed") and g.header.text.contains("Read project.godot"), "summary says what was done in plain words", g.header.text)
+	var TT = MessageView.ToolText
+	var phrases := [
+		TT.describe("read_file", {"path": "res://player.gd"}, "done"),
+		TT.describe("edit_file", {"path": "res://player.gd"}, "running"),
+		TT.describe("search_in_files", {"query": "jump"}, "done"),
+		TT.describe("set_node_property", {"path": "Player", "property": "position", "value": [1, 2]}, "done"),
+		TT.describe("tilemap_set_cells", {"path": "Ground"}, "done"),
+		TT.describe("write_file", {"path": "res://a.gd"}, "failed"),
+		TT.describe("git_commit", {}, "done"),
+		TT.describe("game_send_input", {}, "running"),
+	]
+	check(phrases == ["Read player.gd", "Editing player.gd", "Searched for \"jump\"", "Set position on Player", "Set tilemap cells (Ground)", "Couldn't write a.gd", "Ran git commit", "Sending input in the game"], "tool calls are described in plain words", phrases)
+	var summary: String = TT.summarize([
+		{"name": "read_file", "args": {"path": "res://a.gd"}}, {"name": "read_file", "args": {"path": "res://b.gd"}},
+		{"name": "edit_file", "args": {"path": "res://a.gd"}}, {"name": "edit_file", "args": {"path": "res://b.gd"}}, {"name": "edit_file", "args": {"path": "res://c.gd"}}, {"name": "edit_file", "args": {"path": "res://d.gd"}},
+	])
+	check(summary == "Read a.gd, b.gd  ·  Edited a.gd, b.gd +2 more", "a run of calls is summarised by action", summary)
 	check(g.status_label.text == "✓", "group shows done", g.cards.filter(func(c: Variant) -> bool: return c.get_status() == "failed").map(func(c: Variant) -> String: return c.args_label.get_parsed_text().replace("
 ", " ") + " | " + c.result_label.get_parsed_text().replace("
 ", " ")))
