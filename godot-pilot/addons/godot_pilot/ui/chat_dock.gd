@@ -315,14 +315,14 @@ func _build_ui() -> void:
 	var grip := ResizeHandle.new()
 	grip.setup(_scale)
 	grip.dragged.connect(func(dy: float) -> void: _set_prompt_height(_prompt.custom_minimum_size.y - dy))
-	grip.released.connect(_save_prompt_height)
 	grip.reset.connect(_reset_prompt_height)
 	col.add_child(grip)
 	_attach_row = HFlowContainer.new()
 	_attach_row.visible = false
 	col.add_child(_attach_row)
 	_prompt = TextEdit.new()
-	_prompt.custom_minimum_size.y = clampf(float(Settings.get_value("ui/prompt_height")), 40.0, 600.0) * _scale
+	# Always opens at the compact default; dragging the grip resizes it for this session only.
+	_prompt.custom_minimum_size.y = PROMPT_HEIGHT * _scale
 	_prompt.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	# Indent the text to the left edge of the "+" glyph below it (drawn centred in a 28 px
 	# button, arms 0.22 of its size), so the input and the toolbar line up.
@@ -482,13 +482,8 @@ func _set_prompt_height(h: float) -> void:
 	_prompt.custom_minimum_size.y = clampf(h, 40.0 * _scale, max_h)
 
 
-func _save_prompt_height() -> void:
-	Settings.set_value("ui/prompt_height", roundf(_prompt.custom_minimum_size.y / _scale))
-
-
 func _reset_prompt_height() -> void:
 	_set_prompt_height(PROMPT_HEIGHT * _scale)
-	_save_prompt_height()
 
 
 func _on_send_pressed() -> void:
@@ -971,7 +966,6 @@ class SendButton:
 class ResizeHandle:
 	extends Control
 	signal dragged(dy: float)
-	signal released()
 	signal reset()
 	var s := 1.0
 	var _dragging := false
@@ -993,7 +987,6 @@ class ResizeHandle:
 				_dragging = true
 			elif _dragging:
 				_dragging = false
-				released.emit()
 			queue_redraw()
 			accept_event()
 		elif event is InputEventMouseMotion and _dragging:

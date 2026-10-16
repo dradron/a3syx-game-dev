@@ -332,6 +332,15 @@ func _handle_line(line: String, state: Dictionary) -> void:
 			match str(e.get("type", "")):
 				"message_start":
 					stream_event.emit({"type": "turn_start"})
+					# Each step's text becomes its own paragraph in the saved reply (the live view
+					# shows steps as separate bubbles; a reloaded chat must not glue them together).
+					if state.text != "" and not state.text.ends_with("
+
+"):
+						state.text = state.text.rstrip("
+") + "
+
+"
 					var m := str(e.get("message", {}).get("model", ""))
 					if m != "":
 						stream_event.emit({"type": "model", "model": m, "from": "message"})
