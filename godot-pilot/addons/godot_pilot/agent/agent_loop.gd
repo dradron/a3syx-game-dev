@@ -139,7 +139,9 @@ func run(content: Array) -> void:
 	_tok_exact = false
 	var user_msg := {"role": "user", "content": content}
 	if bool(Settings.get_value("agent/editor_context")):
-		user_msg["editor_context"] = ContextBuilder.editor_state(registry)
+		var ctx := ContextBuilder.editor_context_for(history, ContextBuilder.editor_state(registry))
+		if ctx != "":
+			user_msg["editor_context"] = ctx
 	history.append(user_msg)
 	history_changed.emit()
 	_turn_tools = registry.list()

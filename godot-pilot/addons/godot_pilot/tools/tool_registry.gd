@@ -53,8 +53,20 @@ func names() -> Array[String]:
 ## Tools offered to the model under the current profile.
 func list() -> Array:
 	var out: Array = []
-	for n in listed_names():
-		out.append(_tools[n].to_dict())
+	var names := listed_names()
+	for n in names:
+		var d: Dictionary = _tools[n].to_dict()
+		if n == "find_tools" and names.size() < _order.size():
+			d["description"] = str(d.description) + " Groups not listed now (pass as group): " + ", ".join(_hidden_group_ids()) + "."
+		out.append(d)
+	return out
+
+
+func _hidden_group_ids() -> PackedStringArray:
+	var out := PackedStringArray()
+	for g in _groups:
+		if not is_group_listed(g):
+			out.append(g.group_id())
 	return out
 
 

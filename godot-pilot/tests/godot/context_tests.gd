@@ -57,7 +57,9 @@ func _test_editor_state() -> void:
 	check(s.contains(". (Node2D)") and s.contains("Player (CharacterBody2D)") and s.contains("Sprite2D (Sprite2D)"), "tree lines", s)
 	check(s.contains("Selected: Player"), "selection", s)
 	check(s.contains("Game: not running") and s.contains("GodotPilot Demo"), "project and game status", s)
-	check(s.contains("More tools via find_tools:"), "hidden groups are named", s)
+	check(not s.contains("find_tools"), "hidden groups are not repeated in the snapshot", s)
+	var ft: Array = plugin.registry.list().filter(func(d: Dictionary) -> bool: return d.name == "find_tools")
+	check(ft.size() == 1 and str(ft[0].description).contains("Groups not listed now (pass as group):") and str(ft[0].description).contains("gridmap"), "find_tools names the hidden groups", ft)
 	check(s.length() < 2500, "snapshot stays small", s.length())
 	for i in 60:
 		await t("add_node", {"type": "Node2D", "name": "N%d" % i})
@@ -69,6 +71,19 @@ func _test_editor_state() -> void:
 	var msgs := ContextBuilder.messages_for_send([{"role": "user", "content": [{"type": "text", "text": "hi"}], "editor_context": "<editor_state>x</editor_state>"}], 0)
 	check(msgs[0].content.size() == 2 and msgs[0].content[0].text == "<editor_state>x</editor_state>" and msgs[0].content[1].text == "hi", "context is sent first in the user message")
 	check(not msgs[0].content[0].has("editor_context"), "the stored message is unchanged")
+	# Unchanged snapshots are not repeated; the latest one rides along past a compaction cut-off.
+	var hist: Array = [{"role": "user", "content": [{"type": "text", "text": "a"}], "editor_context": "<editor_state>x</editor_state>"}]
+	check(ContextBuilder.editor_context_for(hist, "<editor_state>x</editor_state>") == "", "an unchanged snapshot is not attached again")
+	check(ContextBuilder.editor_context_for(hist, "<editor_state>y</editor_state>") == "<editor_state>y</editor_state>", "a changed snapshot is attached")
+	hist.append({"role": "assistant", "content": [{"type": "text", "text": "ok"}]})
+	hist.append({"role": "user", "content": [{"type": "text", "text": "b"}]})
+	var sent := ContextBuilder.messages_for_send(hist, 2)
+	check(sent[0].content.size() == 1 and sent[2].content[0].text == "<editor_state>x</editor_state>", "the latest snapshot is carried past the cut-off", sent)
+	sent = ContextBuilder.messages_for_send(hist, 0)
+	check(sent[2].content.size() == 1, "no copy when the snapshot is still in the full part", sent)
+	var JC = preload("res://addons/godot_pilot/tools/json_convert.gd")
+	check(JSON.stringify(JC.to_json(Vector2(0.785398185253143, 3))) in ["[0.7854,3.0]", "[0.7854,3]"], "float noise is rounded in results", JSON.stringify(JC.to_json(Vector2(0.785398185253143, 3))))
+	check(JC.to_json(0.0000123) == 0.0000123 and JC.to_json(7) == 7, "tiny floats and ints are kept")
 	loop = null
 
 

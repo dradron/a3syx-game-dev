@@ -456,7 +456,8 @@ class AssistantBubble:
 	var text := ""
 	var model := ""
 	var _scale := 1.0
-	var _parts: Array = []  # [{type, node}] reused between renders so streaming doesn't flicker
+	var _parts: Array = []  # [{type, node, src}] reused between renders so streaming doesn't flicker
+	var _render_queued := false
 
 	func setup(scale: float) -> void:
 		_scale = scale
@@ -464,19 +465,26 @@ class AssistantBubble:
 		panel.add_theme_constant_override("separation", int(12 * scale))
 		label = Widgets.rich("", scale)
 		panel.add_child(label)
-		_parts.append({"type": "text", "node": label})
+		_parts.append({"type": "text", "node": label, "src": null})
 		panel.visible = false  # appears once text arrives; activity shows in the status line
 
+	## Streamed text arrives in many small pieces; it is rendered at most once per frame.
 	func append(delta: String) -> void:
 		text += delta
-		_render()
+		if not _render_queued:
+			_render_queued = true
+			_render.call_deferred()
 
 	func set_text(full: String) -> void:
 		text = full
 		_render()
 
-	## Prose goes in rich text labels; each fenced code block gets its own code box.
+	## Prose goes in rich text labels; each fenced code block gets its own code box. Blocks whose
+	## source did not change keep their label as is (only the growing last block is re-parsed).
 	func _render() -> void:
+		_render_queued = false
+		if not is_instance_valid(panel):
+			return
 		panel.visible = text.strip_edges() != ""
 		var blocks: Array = Markdown.split_blocks(text)
 		for i in blocks.size():
@@ -495,8 +503,11 @@ class AssistantBubble:
 				else:
 					node = Widgets.rich("", _scale)
 				panel.add_child(node)
-				_parts.append({"type": b.type, "node": node})
+				_parts.append({"type": b.type, "node": node, "src": null})
 			var n: Control = _parts[i].node
+			if _parts[i].get("src") == b:
+				continue
+			_parts[i]["src"] = b
 			if b.type == "text":
 				(n as RichTextLabel).text = Markdown.to_bbcode(b.text)
 			elif b.type == "table":
@@ -537,6 +548,8 @@ class AssistantBubble:
 		pass
 
 	func finish() -> void:
+		if _render_queued:
+			_render()
 		if is_instance_valid(panel):
 			panel.visible = text.strip_edges() != ""
 

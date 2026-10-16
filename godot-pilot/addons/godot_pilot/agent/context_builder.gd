@@ -15,7 +15,7 @@ const LogReader = preload("../tools/log_reader.gd")
 const TREE_MAX_LINES := 40
 const TREE_MAX_DEPTH := 4
 ## Compact when the estimated request size passes this many characters (~4 chars per token).
-const COMPACT_AT_CHARS := 160000
+const COMPACT_AT_CHARS := 120000
 ## Turns (user messages with text) kept in full when compacting.
 const KEEP_RECENT_TURNS := 2
 const OLD_RESULT_CHARS := 400
@@ -45,7 +45,7 @@ static func editor_state(registry: RefCounted) -> String:
 		lines.append_array(tree)
 	var others: Array = []
 	for s in EditorInterface.get_open_scenes():
-		if root == null or s != root.scene_file_path:
+		if s != "" and (root == null or s != root.scene_file_path):
 			others.append(s)
 	if not others.is_empty():
 		lines.append("Other open scenes: " + ", ".join(others.slice(0, 8)))
@@ -63,13 +63,8 @@ static func editor_state(registry: RefCounted) -> String:
 	var errors := LogReader.error_lines(LogReader.tail(LogReader.editor_log_text(), 200))
 	if not errors.is_empty():
 		lines.append("Recent errors in Output (%d), latest: %s" % [errors.size(), str(errors[-1]).left(200)])
-	if registry != null:
-		var hidden: Array = []
-		for g in registry.groups():
-			if not registry.is_group_listed(g):
-				hidden.append(g.group_title())
-		if not hidden.is_empty():
-			lines.append("More tools via find_tools: " + ", ".join(hidden))
+	# The tool groups that are not listed are named in find_tools' description (tool_registry.gd),
+	# which is cached with the tools instead of being repeated in every message.
 	return "<editor_state>\n%s\n</editor_state>" % "\n".join(lines)
 
 
@@ -154,17 +149,39 @@ static func _is_user_turn(m: Dictionary) -> bool:
 	return false
 
 
+## The editor state to attach to a new user message: the full snapshot, or "" when it is the
+## same as the latest one already in the history (the model still has that one).
+static func editor_context_for(history: Array, state: String) -> String:
+	for i in range(history.size() - 1, -1, -1):
+		if history[i].has("editor_context"):
+			return "" if str(history[i].editor_context) == state else state
+	return state
+
+
 ## The history as it is sent: messages before `cutoff` shortened, editor context attached.
+## Unchanged editor states are not repeated (see editor_context_for), so when the cut-off
+## passes the latest snapshot, it is carried onto the first full user turn instead.
 static func messages_for_send(history: Array, cutoff: int) -> Array:
+	var carried := ""
+	for i in mini(cutoff, history.size()):
+		if history[i].has("editor_context"):
+			carried = str(history[i].editor_context)
 	var out: Array = []
 	for i in history.size():
 		var m: Dictionary = history[i]
+		var ctx := ""
 		if i < cutoff:
 			m = compact_message(m)
 		elif m.has("editor_context"):
+			ctx = str(m.editor_context)
+			carried = ""
+		elif carried != "" and _is_user_turn(m):
+			ctx = carried
+			carried = ""
+		if ctx != "":
 			m = m.duplicate()
 			var content: Array = (m.content as Array).duplicate()
-			content.push_front({"type": "text", "text": str(m.editor_context)})
+			content.push_front({"type": "text", "text": ctx})
 			m["content"] = content
 		out.append(m)
 	return out

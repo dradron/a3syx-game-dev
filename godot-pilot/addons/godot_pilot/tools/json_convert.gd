@@ -19,6 +19,16 @@ const MAX_ARRAY := 256
 
 # ---------------------------------------------------------------- Variant -> JSON
 
+## Drops float32 noise (0.785398185253143 -> 0.7854) so results cost fewer tokens. Ints and
+## integer components pass through unchanged; tiny values keep their precision.
+static func num(v: Variant) -> Variant:
+	if typeof(v) != TYPE_FLOAT:
+		return v
+	var f: float = v
+	if f == 0.0 or absf(f) < 0.001 or absf(f) >= 1e15:
+		return f
+	return snappedf(f, 0.0001)
+
 static func to_json(value: Variant, depth: int = 0) -> Variant:
 	match typeof(value):
 		TYPE_NIL, TYPE_BOOL, TYPE_INT, TYPE_STRING:
@@ -26,19 +36,19 @@ static func to_json(value: Variant, depth: int = 0) -> Variant:
 		TYPE_FLOAT:
 			if is_nan(value) or is_inf(value):
 				return str(value)
-			return value
+			return num(value)
 		TYPE_STRING_NAME, TYPE_NODE_PATH:
 			return str(value)
 		TYPE_VECTOR2, TYPE_VECTOR2I:
-			return [value.x, value.y]
+			return [num(value.x), num(value.y)]
 		TYPE_VECTOR3, TYPE_VECTOR3I:
-			return [value.x, value.y, value.z]
+			return [num(value.x), num(value.y), num(value.z)]
 		TYPE_VECTOR4, TYPE_VECTOR4I:
-			return [value.x, value.y, value.z, value.w]
+			return [num(value.x), num(value.y), num(value.z), num(value.w)]
 		TYPE_COLOR:
 			return "#" + value.to_html(value.a < 1.0)
 		TYPE_RECT2, TYPE_RECT2I:
-			return {"position": [value.position.x, value.position.y], "size": [value.size.x, value.size.y]}
+			return {"position": [num(value.position.x), num(value.position.y)], "size": [num(value.size.x), num(value.size.y)]}
 		TYPE_ARRAY, TYPE_PACKED_BYTE_ARRAY, TYPE_PACKED_INT32_ARRAY, TYPE_PACKED_INT64_ARRAY, \
 		TYPE_PACKED_FLOAT32_ARRAY, TYPE_PACKED_FLOAT64_ARRAY, TYPE_PACKED_STRING_ARRAY, \
 		TYPE_PACKED_VECTOR2_ARRAY, TYPE_PACKED_VECTOR3_ARRAY, TYPE_PACKED_COLOR_ARRAY:
