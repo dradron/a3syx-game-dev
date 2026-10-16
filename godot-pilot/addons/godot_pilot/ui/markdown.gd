@@ -105,7 +105,9 @@ static func _inline(line: String) -> String:
 	var re_code := RegEx.create_from_string("`([^`]+)`")
 	var re_link := RegEx.create_from_string("\\[([^\\]]+)\\]\\((https?://[^)\\s]+)\\)")
 	for m in re_code.search_all(text):
-		tokens.append("[bgcolor=#ffffff14][code]%s[/code][/bgcolor]" % escape_bbcode(m.get_string(1)))
+		# Soft tint with breathing room: narrow no-break spaces outside the highlight leave
+		# space for its padding (text_highlight_*_padding), so it never touches nearby words.
+		tokens.append(" [bgcolor=#ffffff10][color=#d9dde6][code]%s[/code][/color][/bgcolor] " % escape_bbcode(m.get_string(1)))
 	text = re_code.sub(text, "\u0001", true)
 	var links: Array = []
 	for m in re_link.search_all(text):

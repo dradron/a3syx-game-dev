@@ -1226,6 +1226,9 @@ class Widgets:
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		l.add_theme_constant_override("line_separation", int(6 * scale))
+		# Padding around highlighted inline code (Godot can't round its corners).
+		l.add_theme_constant_override("text_highlight_h_padding", int(4 * scale))
+		l.add_theme_constant_override("text_highlight_v_padding", int(1 * scale))
 		l.add_theme_color_override("default_color", TEXT_COLOR)
 		l.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
 		l.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
