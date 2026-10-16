@@ -146,30 +146,7 @@ static func _colors(list: Variant) -> Variant:
 
 ## Imports `paths` now (after any running scan) so they are usable as resources right away.
 func _import_now(paths: Array) -> void:
-	var efs := EditorInterface.get_resource_filesystem()
-	if efs == null:
-		return
-	var tree := plugin.get_tree()
-	var deadline := Time.get_ticks_msec() + 30000
-	while efs.is_scanning() and Time.get_ticks_msec() < deadline:
-		await tree.process_frame
-	# A scan picks up new files; wait until the editor knows each one, then (re)import them.
-	var known := PackedStringArray()
-	while Time.get_ticks_msec() < deadline:
-		await tree.process_frame
-		known.clear()
-		for p in paths:
-			if efs.get_file_type(str(p)) != "":
-				known.append(str(p))
-		if efs.is_scanning():
-			continue
-		if known.size() == paths.size():
-			break
-		# scan() is ignored while a previous scan is still finishing, so ask again.
-		efs.scan()
-	if not known.is_empty():
-		efs.reimport_files(known)
-	await tree.process_frame
+	await import_assets(paths)
 
 
 ## Records an undo step for an imported asset written after `before` was taken.
@@ -284,7 +261,7 @@ static func draw_shape(data: PackedByteArray, img_w: int, cell: Rect2i, shape: S
 func _save_png(data: PackedByteArray, w: int, h: int, path: String, action: String) -> String:
 	var img := Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, data)
 	var before := snapshot([path, path + ".import"])
-	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(path.get_base_dir()))
+	await prepare_dir(path.get_base_dir())
 	var err := img.save_png(ProjectSettings.globalize_path(path))
 	if err != OK:
 		return "Saving %s failed: %s" % [path, error_string(err)]
@@ -593,7 +570,7 @@ func _generate_sound(args: Dictionary) -> Dictionary:
 	wav.data = bytes
 	var path := str(args.path)
 	var before := snapshot([path, path + ".import"])
-	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(path.get_base_dir()))
+	await prepare_dir(path.get_base_dir())
 	var serr := wav.save_to_wav(ProjectSettings.globalize_path(path))
 	if serr != OK:
 		return fail("Saving %s failed: %s" % [path, error_string(serr)])

@@ -689,5 +689,6 @@ func group_title() -> String:
 	return "More node operations"
 
 
+## Occasional operations: not listed by default, reachable through find_tools.
 func is_relevant(_project_classes: Dictionary) -> bool:
-	return true
+	return false

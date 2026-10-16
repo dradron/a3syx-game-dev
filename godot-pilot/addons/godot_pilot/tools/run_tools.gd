@@ -51,6 +51,12 @@ func _run(args: Dictionary, start: Callable) -> Dictionary:
 	if EditorInterface.is_playing_scene():
 		EditorInterface.stop_playing_scene()
 		await plugin.get_tree().create_timer(0.5).timeout
+	# Let a running filesystem scan finish first, so files written just before (new scenes,
+	# imported assets) are registered and the game does not warn about unknown uids.
+	var efs := EditorInterface.get_resource_filesystem()
+	var scan_deadline := Time.get_ticks_msec() + 15000
+	while efs != null and efs.is_scanning() and Time.get_ticks_msec() < scan_deadline:
+		await plugin.get_tree().process_frame
 	var before := LogReader.editor_log_text()
 	start.call()
 	var wait := clampf(float(args.get("wait_seconds", 3.0)), 0.5, MAX_WAIT)

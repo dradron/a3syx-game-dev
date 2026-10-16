@@ -197,30 +197,7 @@ static func _pad(rows: Array) -> void:
 
 ## Imports `paths` right away (after any running scan) so generated files exist.
 func _import_now(paths: Array) -> void:
-	var efs := EditorInterface.get_resource_filesystem()
-	if efs == null:
-		return
-	var tree := plugin.get_tree()
-	var deadline := Time.get_ticks_msec() + 30000
-	while efs.is_scanning() and Time.get_ticks_msec() < deadline:
-		await tree.process_frame
-	# A scan picks up new files; wait until the editor knows each one, then (re)import them.
-	var known := PackedStringArray()
-	while Time.get_ticks_msec() < deadline:
-		await tree.process_frame
-		known.clear()
-		for p in paths:
-			if efs.get_file_type(str(p)) != "":
-				known.append(str(p))
-		if efs.is_scanning():
-			continue
-		if known.size() == paths.size():
-			break
-		# scan() is ignored while a previous scan is still finishing, so ask again.
-		efs.scan()
-	if not known.is_empty():
-		efs.reimport_files(known)
-	await tree.process_frame
+	await import_assets(paths)
 
 
 ## Translation files Godot generated for a CSV (from its .import file).
@@ -257,7 +234,7 @@ func _write_csv(csv: String, rows: Array, action: String, locales_before: Array)
 			watch.append(p)
 	var before := snapshot(watch)
 	var old_setting := PackedStringArray(ProjectSettings.get_setting(TRANSLATIONS, PackedStringArray()))
-	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(csv.get_base_dir()))
+	await prepare_dir(csv.get_base_dir())
 	var werr := _store_text(csv, to_csv(rows))
 	if werr != OK:
 		return fail("Writing %s failed: %s" % [csv, error_string(werr)])

@@ -136,7 +136,7 @@ func _test_relevance() -> void:
 	Settings.set_value("tools/groups", {})
 	var listed: Array = reg.listed_names()
 	check("get_import_settings" in listed, "import group relevant with imported assets")
-	check("check_project_health" in listed and "find_unused_assets" in listed, "project health always relevant")
+	check(not "check_project_health" in listed and plugin.registry.has_tool("check_project_health"), "project health is on demand (find_tools), not listed by default")
 	check(not "create_export_preset" in listed, "export presets hidden without export_presets.cfg")
 	check(not "build_csharp" in listed, "C# hidden without .cs/.csproj files")
 	Settings.set_value("tools/profile", keep_profile)

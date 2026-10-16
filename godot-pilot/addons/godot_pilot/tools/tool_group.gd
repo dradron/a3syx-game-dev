@@ -106,6 +106,10 @@ func _restore_files(state: Dictionary) -> void:
 				f.close()
 		if ResourceLoader.has_cached(p) and FileAccess.file_exists(p):
 			ResourceLoader.load(p, "", ResourceLoader.CACHE_MODE_REPLACE)
+		# Per-file update (also registers the file's uid); request_scan() alone is skipped while
+		# another scan is running, which left restored scenes with a stale uid.
+		if not p.get_extension() in ["import", "uid"]:
+			refresh_file(p)
 	request_scan()
 
 
@@ -256,6 +260,58 @@ const IMPORTED_EXTENSIONS := [
 
 static func needs_import(path: String) -> bool:
 	return path.get_extension().to_lower() in IMPORTED_EXTENSIONS
+
+
+## Creates `dir` and waits until the editor's filesystem knows it. Call before writing an asset
+## that must be imported into a possibly new folder: Godot 4.3 does not import files written
+## into a folder that a running scan is still discovering.
+func prepare_dir(dir: String, timeout_ms: int = 15000) -> void:
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(dir))
+	var efs := EditorInterface.get_resource_filesystem()
+	var clean := dir.trim_suffix("/") if dir != "res://" else dir
+	if efs == null or efs.get_filesystem_path(clean) != null:
+		return
+	var tree := plugin.get_tree()
+	var deadline := Time.get_ticks_msec() + timeout_ms
+	while Time.get_ticks_msec() < deadline:
+		if not efs.is_scanning():
+			if efs.get_filesystem_path(clean) != null:
+				return
+			efs.scan()
+		await tree.process_frame
+
+
+## Imports freshly written asset files right away and waits until each has its .import file.
+## A plain scan is not enough on Godot 4.3: it skips files added in the same second as the
+## previous scan of their folder. Registering each file and reimporting it works on 4.3 and
+## 4.7; occasional scans (not one per frame, which keeps restarting the import) are the
+## fallback. Returns true when every file was imported.
+func import_assets(paths: Array, timeout_ms: int = 30000) -> bool:
+	var efs := EditorInterface.get_resource_filesystem()
+	if efs == null:
+		return false
+	var tree := plugin.get_tree()
+	var deadline := Time.get_ticks_msec() + timeout_ms
+	while efs.is_scanning() and Time.get_ticks_msec() < deadline:
+		await tree.process_frame
+	var files := PackedStringArray()
+	for p in paths:
+		files.append(str(p))
+		efs.update_file(str(p))
+	efs.reimport_files(files)
+	var next_scan := Time.get_ticks_msec() + 500
+	while Time.get_ticks_msec() < deadline:
+		var missing := false
+		for f in files:
+			if not FileAccess.file_exists(f + ".import"):
+				missing = true
+		if not missing and not efs.is_scanning():
+			return true
+		if missing and not efs.is_scanning() and Time.get_ticks_msec() >= next_scan:
+			efs.scan()
+			next_scan = Time.get_ticks_msec() + 500
+		await tree.process_frame
+	return false
 
 
 ## Starts a filesystem scan so new or changed assets get imported (no-op if one is running).

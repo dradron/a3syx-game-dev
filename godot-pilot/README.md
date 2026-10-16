@@ -22,6 +22,7 @@ Every change goes through Godot's undo history, so **Ctrl+Z reverts it**.
 - [Using the chat dock](#using-the-chat-dock)
 - [Using GodotPilot from Claude Code, Cursor or Claude Desktop (MCP)](#using-godotpilot-from-claude-code-cursor-or-claude-desktop-mcp)
 - [Tools](#tools)
+- [Token use](#token-use)
 - [Security and privacy](#security-and-privacy)
 - [Demo project](#demo-project)
 - [Development and tests](#development-and-tests)
@@ -194,7 +195,9 @@ Open your project in Godot with the plugin enabled, then ask your agent somethin
 
 ## Tools
 
-GodotPilot has 109 tools. Read tools never change anything. Write tools ask first (see *Approvals* under [Using the chat dock](#using-the-chat-dock)), and nearly all of them can be undone with Ctrl+Z.
+GodotPilot has 234 tools. Read tools never change anything. Write tools ask first (see *Approvals* under [Using the chat dock](#using-the-chat-dock)), and nearly all of them can be undone with Ctrl+Z.
+
+**Tool profiles keep requests small.** Sending every tool description with every message would cost tens of thousands of tokens, so by default (*Settings > Tools > Smart*) the model is offered the core groups plus the groups your project actually uses: tile map tools appear once a scene has a TileMapLayer, debugger tools while the game runs, 3D tools in 3D projects, and so on. Everything else stays one step away: the model calls `find_tools` to search all 234 tools and `call_tool` to run one, with the same approvals and undo. You can set any group to Always or Off, or switch to *All* to offer every tool (useful for MCP clients with large context windows).
 
 **Scenes and nodes**
 
@@ -281,7 +284,78 @@ GodotPilot has 109 tools. Read tools never change anything. Write tools ask firs
 | `git_push` | write | Only when *Allow git push* is on in Settings |
 | `fetch_url` | read | Read a web page (public addresses only) |
 
-The two "always asks" tools can do anything your user account can. They ask for approval even when *Auto-approve* is on, unless you also enable *Also run terminal commands and editor scripts without asking*.
+**3D, physics and level building**
+
+| Tool | Kind | Purpose |
+|---|---|---|
+| `add_mesh` / `add_csg_shape` / `add_light_3d` | write | Primitive meshes, CSG shapes, directional/omni/spot lights |
+| `set_material_3d` / `setup_environment` | write | StandardMaterial3D; WorldEnvironment with sky, fog, glow and a sun |
+| `create_collision_from_mesh` / `look_at_point` | write | Trimesh or convex collision; aim cameras and lights |
+| `focus_editor_view` / `set_editor_3d_view` | read | Frame a node in the editor, switch to top/front/orthogonal views |
+| `create_physics_body` / `fit_collision_shape` / `add_joint` / `set_physics_material` | write | Body + shape + visual in one call, shapes sized to sprites or meshes |
+| `gridmap_info` / `gridmap_set_cells` / `gridmap_fill_box` / `gridmap_erase` / `gridmap_get_cells` / `create_mesh_library` | read / write | GridMap level building |
+| `setup_navigation_region` / `bake_navigation` / `add_navigation_agent` / `navigation_info` | read / write | 2D and 3D navigation |
+| `set_curve_points` / `set_polygon_points` / `get_points` / `make_shape_from_preset` / `collision_from_sprite` | read / write | Paths, Line2D, polygons, occluders; collision traced from a sprite |
+
+**Animation, effects and audio**
+
+| Tool | Kind | Purpose |
+|---|---|---|
+| `create_animation_tree` / `animtree_add_state` / `animtree_add_transition` / `animtree_remove_state` / `animtree_remove_transition` | write | AnimationTree state machines with conditions and expressions |
+| `animtree_set_blend_point` / `animtree_set_parameter` / `animtree_info` | read / write | Blend spaces and parameters |
+| `create_particles` / `set_particles_params` / `convert_particles` | write | Presets (fire, smoke, sparks, rain, snow, explosion, magic, dust, confetti), GPU or CPU |
+| `add_audio_player` / `set_audio_stream` / `get_audio_info` | read / write | Audio players, looping, file info |
+
+**UI, localization and placeholder art**
+
+| Tool | Kind | Purpose |
+|---|---|---|
+| `create_theme` / `set_theme_item` / `get_theme_info` / `create_theme_type_variation` / `set_project_theme` | read / write | Themes with styleboxes, colors, fonts and type variations |
+| `set_theme_override` / `clear_theme_override` | write | Per-node theme overrides |
+| `list_translations` / `set_translation` / `add_locale` / `generate_pot` / `set_locale_settings` | read / write | CSV translations and POT generation |
+| `generate_texture` / `generate_sprite_sheet` / `generate_noise_texture` / `generate_gradient_texture` / `generate_sound` | write | Placeholder sprites, sheets, noise and gradients, and synthesized sound effects |
+
+**Code, nodes and project upkeep**
+
+| Tool | Kind | Purpose |
+|---|---|---|
+| `list_script_classes` / `find_symbol_usages` / `rename_symbol` / `list_todos` | read / write | Navigate and rename across scripts and scenes |
+| `get_function_source` / `replace_function` / `add_function` | read / write | Edit one function at a time; the result must compile before it is written |
+| `change_node_type` / `make_instance_local` / `set_editable_children` / `set_unique_name` | write | Scene dock operations |
+| `group_nodes` / `copy_nodes_to_scene` / `set_editor_lock` / `set_select_as_group` / `set_node_metadata` / `get_node_metadata` | read / write | Organise nodes, copy branches between scenes |
+| `list_open_scenes` / `close_scene` | read / write | Scene tabs |
+| `get_import_settings` / `set_import_settings` / `reimport_files` / `setup_pixel_art` | read / write | Import options, one-call pixel-art setup |
+| `check_project_health` / `find_unused_assets` / `get_project_stats` | read | Broken references, scripts that don't compile, unused files |
+| `create_export_preset` / `set_export_preset_option` / `delete_export_preset` | write | Export presets |
+| `create_csharp_script` / `build_csharp` | write / always asks | C# projects |
+
+**Debugging and the running game**
+
+| Tool | Kind | Purpose |
+|---|---|---|
+| `set_breakpoint` / `list_breakpoints` / `clear_breakpoints` | read / write | Breakpoints that pause the game |
+| `debug_get_state` / `debug_continue` / `debug_step_over` / `debug_step_into` / `debug_break` | read / write | Call stack and variables when paused; stepping |
+| `game_eval` | write, always asks | Evaluate an expression on a node in the running game |
+| `game_wait_for` / `game_watch` / `game_find_nodes` / `game_capture_frames` | read | Wait for a condition, sample values over time, screenshots over time |
+| `game_set_time_scale` / `game_pause` | write | Slow motion and pause |
+
+**Git, Asset Library, multiplayer and scaffolding**
+
+| Tool | Kind | Purpose |
+|---|---|---|
+| `git_branch` / `git_checkout` / `git_stash` / `git_restore_file` / `git_show` / `git_blame` | read / write | Branches, stashes, reverting files |
+| `git_pull` | write | Only when *Allow git push* is on |
+| `search_asset_library` / `get_asset_info` / `install_asset` | read / always asks | Find and install addons from the Godot Asset Library |
+| `setup_multiplayer_spawner` / `setup_multiplayer_synchronizer` / `create_network_manager` | write | High-level multiplayer setup |
+| `scaffold_player` / `scaffold_main_menu` / `scaffold_pause_menu` / `scaffold_hud` / `scaffold_game_manager` | write | Playable building blocks: 2D platformer, top-down, first and third person players, menus, HUD |
+
+**Tool discovery**
+
+| Tool | Kind | Purpose |
+|---|---|---|
+| `find_tools` / `call_tool` | read | Search every tool and run ones that aren't listed |
+
+The "always asks" tools (`run_shell_command`, `run_gdscript`, `game_eval`, `install_asset`, `build_csharp`) can run arbitrary code. They ask for approval even when *Auto-approve* is on, unless you also enable *Also run terminal commands and editor scripts without asking*.
 
 The `game_*` tools talk to the running game through the `GodotPilotRuntime` autoload, which the plugin adds while it is enabled. The autoload only answers when the game was started from the editor, so it does nothing in exported games.
 
@@ -296,6 +370,13 @@ Each tool returns `{ "ok": bool, "result": ..., "error": "..." }`. Screenshots a
 | Enum | `1` or the option name, e.g. `"Floating"` |
 | Resource | `"res://path.tres"`, or an inline resource: `{"_type": "RectangleShape2D", "size": [32, 32]}` |
 | Anything else | Godot literal syntax, e.g. `"Transform2D(1, 0, 0, 1, 10, 20)"` |
+
+## Token use
+
+- **Tool profiles** (above) send only the relevant tool descriptions.
+- **Editor snapshot**: each message carries a short `<editor_state>` block (project, scene tree, selection, open script, game status, latest error), so the model doesn't spend tool calls rediscovering them. Turn it off in *Settings > Agent > Editor state*.
+- **Compaction**: in long chats, older tool results, large tool inputs and old images are sent shortened (the newest two turns stay complete; the dock still shows everything). The cut-off moves in steps, so prompt caching keeps working.
+- The tool list is fixed for the duration of a message, again so the provider's prompt cache stays valid.
 
 ## Security and privacy
 
@@ -340,7 +421,10 @@ The tests run inside a real, headless Godot editor. The runner copies the Godot 
 export GODOT_BIN=/path/to/Godot_v4.x            # or pass --godot <path>
 
 node scripts/godot-test.mjs editor_tests.gd                   # core tools, undo/redo, path checks, approvals
-node scripts/godot-test.mjs more_tools_tests.gd               # the other tool groups, including a running game
+node scripts/godot-test.mjs more_tools_tests.gd               # the 0.6 tool groups, profiles, find_tools/call_tool
+node scripts/godot-test.mjs context_tests.gd                  # editor snapshot and compaction
+# one suite per group: import_health, debug_runtime, threed_physics, grid_nav_shapes,
+# animtree_fx_audio, ui_l10n_art, nodes_code, git_assets_scaffold (run each suite separately)
 node scripts/godot-test.mjs --mock agent_tests.gd             # agent loop, all three providers, dock flows, Fix errors
 node scripts/godot-test.mjs lifecycle_tests.gd                # enable/disable, bridge shutdown, secret scan
 node scripts/godot-test.mjs claude_code_tests.gd              # real Claude Code + your signed-in plan (uses a little usage)

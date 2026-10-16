@@ -25,7 +25,7 @@ const ASSET_KINDS := {
 func get_tools() -> Array:
 	return [
 		_tool("check_project_health", ToolBase.KIND_READ,
-			"Scan the project for problems: broken res:// paths and unknown uid:// ids in scenes, resources and scripts, scripts that fail to compile, a missing main scene, autoloads pointing at missing files, and assets without .import files. Returns problems grouped by category (addons are skipped unless include_addons).",
+			"Scan the project for problems: broken res:// paths and unknown uid:// ids in scenes and resources (missing paths written in scripts are listed separately), scripts that fail to compile, a missing main scene, autoloads pointing at missing files, and assets without .import files. Returns problems grouped by category (addons are skipped unless include_addons).",
 			{
 				"include_addons": s_bool("Also check res://addons (default false)."),
 				"check_scripts": s_bool("Compile every GDScript to find errors (default true, up to 300 scripts)."),
@@ -46,8 +46,9 @@ func group_title() -> String:
 	return "Project health"
 
 
+## Occasional checks: not listed by default, reachable through find_tools.
 func is_relevant(_project_classes: Dictionary) -> bool:
-	return true
+	return false
 
 
 # ---------------------------------------------------------------- shared file walking
@@ -173,6 +174,9 @@ func _check_project_health(args: Dictionary) -> Dictionary:
 	var include_addons: bool = args.get("include_addons", false)
 	var files := walk_files("res://", include_addons)
 	var broken: Array = []
+	# Paths written in script strings are reported apart: they may be created at runtime, and
+	# there can be many of them, so they must not crowd out real broken scene references.
+	var script_paths: Array = []
 	var unknown_uids: Array = []
 	var missing_import: Array = []
 	var scripts: Array = []
@@ -187,9 +191,10 @@ func _check_project_health(args: Dictionary) -> Dictionary:
 		var refs := extract_references(f, _read_limited(f))
 		var reported := {}
 		for p: String in refs.paths:
-			if not reported.has(p) and not _path_exists(p):
-				reported[p] = true
-				_add_capped(broken, {"file": f, "path": p})
+			if p.ends_with("/") or reported.has(p) or _path_exists(p):
+				continue
+			reported[p] = true
+			_add_capped(script_paths if ext == "gd" else broken, {"file": f, "path": p})
 		for u: String in refs.uids:
 			if not reported.has(u) and uid_path(u) == "":
 				reported[u] = true
@@ -197,6 +202,7 @@ func _check_project_health(args: Dictionary) -> Dictionary:
 
 	var result := {
 		"broken_references": broken,
+		"missing_paths_in_scripts": script_paths,
 		"unknown_uids": unknown_uids,
 		"assets_without_import": missing_import,
 		"main_scene": _main_scene_problem(),
@@ -222,6 +228,8 @@ func _check_project_health(args: Dictionary) -> Dictionary:
 	result["problem_count"] = total
 	if not (result.get("scripts_with_errors", []) as Array).is_empty():
 		result["hint"] = "Call validate_script on a failing script to see its error messages."
+	if not script_paths.is_empty():
+		result["script_paths_note"] = "missing_paths_in_scripts are res:// strings in scripts with no file behind them; some may be created at runtime, so they are not counted as problems."
 	if not unknown_uids.is_empty():
 		result["uid_note"] = "Scenes with an unknown uid still load when their res:// path is valid; re-saving the scene fixes the uid."
 	return ok(result)

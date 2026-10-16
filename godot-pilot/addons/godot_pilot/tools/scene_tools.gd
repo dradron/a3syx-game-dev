@@ -100,6 +100,12 @@ func _open_scene(args: Dictionary) -> Dictionary:
 		return fail("Scene not found: " + path)
 	EditorInterface.open_scene_from_path(path)
 	var root := scene_root()
+	# Switching to an already open tab can take a few frames (seen on 4.3).
+	for i in 30:
+		if root != null and root.scene_file_path == path:
+			break
+		await plugin.get_tree().process_frame
+		root = scene_root()
 	if root == null or root.scene_file_path != path:
 		return fail("The editor could not open %s (check the Output panel)." % path)
 	return ok({"scene_path": path, "tree": describe_node(root, root, 0, 3)})

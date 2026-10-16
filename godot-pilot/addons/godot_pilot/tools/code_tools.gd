@@ -611,21 +611,7 @@ func group_title() -> String:
 	return "Code navigation and refactoring"
 
 
+## Refactoring is occasional: not listed by default, reachable through find_tools
+## (search_in_files and get_script_info in the core groups cover everyday lookups).
 func is_relevant(_project_classes: Dictionary) -> bool:
-	return _has_scripts("res://", 0)
-
-
-static func _has_scripts(dir: String, depth: int) -> bool:
-	var da := DirAccess.open(dir)
-	if da == null or depth > 8:
-		return false
-	for f in da.get_files():
-		if f.ends_with(".gd"):
-			return true
-	for sub in da.get_directories():
-		var p := dir.path_join(sub)
-		if sub.begins_with(".") or p == "res://addons":
-			continue
-		if _has_scripts(p, depth + 1):
-			return true
 	return false

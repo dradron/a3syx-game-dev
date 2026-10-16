@@ -56,7 +56,7 @@ func get_tools() -> Array:
 			},
 			["preset"], _create_particles),
 		_tool("set_particles_params", ToolBase.KIND_WRITE,
-			"Change particle parameters on GPU or CPU particles with the same names. Node: amount, lifetime, one_shot, explosiveness, emitting, preprocess, speed_scale, randomness. Look: direction [x,y(,z)], spread, initial_velocity [min,max], gravity [x,y(,z)], scale [min,max], scale_curve (shrink/grow/flat/pulse or [numbers]), color, color_ramp [\"#hex\",...], color_initial_ramp, hue_variation [min,max], emission_shape (point/sphere/sphere_surface/box), emission_radius, emission_extents, texture (2D).",
+			"Change GPU or CPU particle settings (same names for both): amount, lifetime, one_shot, explosiveness, emitting, preprocess, speed_scale, randomness, direction, spread, initial_velocity [min,max], gravity, scale [min,max], scale_curve (shrink/grow/flat/pulse), color, color_ramp [\"#hex\",...], color_initial_ramp, hue_variation, emission_shape (point/sphere/sphere_surface/box), emission_radius, emission_extents, texture.",
 			{
 				"path": s_str("GPUParticles2D/3D or CPUParticles2D/3D node path."),
 				"params": s_obj("Parameters to set, e.g. {\"amount\": 50, \"color_ramp\": [\"#ffffff\", \"#ff000000\"]}."),
