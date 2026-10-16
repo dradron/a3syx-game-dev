@@ -1368,8 +1368,6 @@ func _new_chat() -> void:
 		_check_claude_sign_in()
 	elif p == "anthropic" and str(Settings.get_value("anthropic/api_key")) == "":
 		_messages.add_notice("Welcome to GodotPilot. Add your API key in Settings (gear button) to start, or switch to a local Ollama model.")
-	else:
-		_messages.add_notice("New chat. Ask GodotPilot to inspect, build or fix something in this project.")
 
 
 ## Saves soon (once per frame at most), so a crash mid-task loses at most the current step.
@@ -1604,5 +1602,4 @@ func _check_claude_sign_in() -> void:
 		_messages.add_notice("Claude subscription mode needs Claude Code. Install it (npm install -g @anthropic-ai/claude-code), then open Settings and click \"Sign in with Claude\".", true)
 	elif not st.logged_in:
 		_messages.add_notice("Sign in to use your Claude plan: open Settings (gear button) and click \"Sign in with Claude\".", true)
-	else:
-		_messages.add_notice("New chat using your Claude %s plan (%s). Ask GodotPilot to inspect, build or fix something in this project." % [str(st.subscription).capitalize(), st.email])
+	# Signed in: nothing to say (the chat starts empty).
