@@ -516,15 +516,16 @@ class AssistantBubble:
 	func _table_box() -> PanelContainer:
 		var box := PanelContainer.new()
 		var sb := StyleBoxFlat.new()
-		sb.bg_color = Color(1, 1, 1, 0.025)
-		sb.border_color = Color(1, 1, 1, 0.12)
+		sb.bg_color = Color(1, 1, 1, 0.02)
+		sb.border_color = TableGrid.LINE
 		sb.set_border_width_all(1)
 		sb.set_corner_radius_all(int(8 * _scale))
-		sb.set_content_margin_all(4 * _scale)
+		sb.set_content_margin_all(1)
 		box.add_theme_stylebox_override("panel", sb)
 		var l := Widgets.rich("", _scale)
 		l.add_theme_constant_override("table_h_separation", 0)
 		l.add_theme_constant_override("table_v_separation", 0)
+		TableGrid.attach(l, _scale, 8.0 * _scale - 1.0)
 		box.add_child(l)
 		return box
 
@@ -1408,6 +1409,101 @@ class Widgets:
 		ChipEffect.attach(l, scale)
 		l.text = bbcode
 		return l
+
+
+## Grid lines and header background for a table inside its rounded card. Each cell's text is
+## wrapped in [tcell r=.. c=..]; this effect records where the cells' glyphs are drawn, and a
+## layer behind the text draws the header (rounded top corners) and the lines between rows
+## and columns, so nothing square pokes out of the card's corners.
+class TableGrid:
+	extends RichTextEffect
+	const LINE := Color(1, 1, 1, 0.13)
+	const HEADER := Color(1, 1, 1, 0.06)
+	var bbcode := "tcell"
+	var label: RichTextLabel
+	var layer: Control
+	var s := 1.0
+	var radius := 7.0
+	var _frame := -1
+	var _current := {}  # Vector2i(row, col) -> Vector3(min x, min baseline, max baseline)
+	var _drawn := {}
+
+	static func attach(l: RichTextLabel, scale: float, corner_radius: float) -> void:
+		var fx := TableGrid.new()
+		fx.label = l
+		fx.s = scale
+		fx.radius = corner_radius
+		var layer := Control.new()
+		layer.show_behind_parent = true
+		layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		layer.set_anchors_preset(Control.PRESET_FULL_RECT)
+		layer.draw.connect(fx._draw_grid)
+		l.add_child(layer)
+		fx.layer = layer
+		l.install_effect(fx)
+
+	func _process_custom_fx(char_fx: CharFXTransform) -> bool:
+		var f := Engine.get_frames_drawn()
+		if f != _frame:
+			_finish_pass()
+			_frame = f
+		var key := Vector2i(int(str(char_fx.env.get("r", 0))), int(str(char_fx.env.get("c", 0))))
+		var o := char_fx.transform.origin
+		if _current.has(key):
+			var v: Vector3 = _current[key]
+			_current[key] = Vector3(minf(v.x, o.x), minf(v.y, o.y), maxf(v.z, o.y))
+		else:
+			_current[key] = Vector3(o.x, o.y, o.y)
+		return true
+
+	func _finish_pass() -> void:
+		if _current.is_empty():
+			return
+		if _current != _drawn:
+			_drawn = _current
+			layer.queue_redraw()
+		_current = {}
+
+	func _draw_grid() -> void:
+		_finish_pass()
+		if _drawn.is_empty():
+			return
+		var font := label.get_theme_font("normal_font")
+		var fs := label.get_theme_font_size("normal_font_size")
+		var asc := font.get_ascent(fs)
+		var pad := Vector2(8, 6) if Engine.get_version_info().hex >= 0x040400 else Vector2(font.get_char_size(32, fs).x, 2)
+		var desc := font.get_descent(fs)
+		var col_x := {}
+		var row_top := {}
+		var row_bottom := {}
+		for key: Vector2i in _drawn:
+			var v: Vector3 = _drawn[key]
+			col_x[key.y] = minf(col_x.get(key.y, INF), v.x)
+			row_top[key.x] = minf(row_top.get(key.x, INF), v.y - asc)
+			row_bottom[key.x] = maxf(row_bottom.get(key.x, -INF), v.z + desc)
+		# A row line sits halfway between the text of the row above and the row below.
+		var row_line := {}
+		for r in row_top:
+			if row_bottom.has(int(r) - 1):
+				row_line[r] = roundf((float(row_bottom[int(r) - 1]) + float(row_top[r])) * 0.5)
+		var w := layer.size.x
+		var h := layer.size.y
+		# Header row: tinted, with the card's rounded top corners.
+		if row_line.has(1):
+			var header := StyleBoxFlat.new()
+			header.bg_color = HEADER
+			header.corner_radius_top_left = int(radius)
+			header.corner_radius_top_right = int(radius)
+			header.anti_aliasing = true
+			layer.draw_style_box(header, Rect2(0, 0, w, float(row_line[1])))
+		for r in row_line:
+			var y := float(row_line[r]) + 0.5
+			layer.draw_line(Vector2(0, y), Vector2(w, y), LINE, 1.0)
+		for c in col_x:
+			if int(c) == 0:
+				continue
+			var x := roundf(float(col_x[c]) - pad.x) + 0.5
+			layer.draw_line(Vector2(x, 0), Vector2(x, h), LINE, 1.0)
 
 
 ## Rounded backgrounds for inline code. RichTextLabel can only draw square [bgcolor] boxes,

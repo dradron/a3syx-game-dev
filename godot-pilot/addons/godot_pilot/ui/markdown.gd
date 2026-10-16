@@ -147,6 +147,11 @@ static func table_cells(row: String) -> Array:
 
 
 ## BBCode for a table: bold header row, striped body rows, thin cell borders.
+## Cell padding in pixels (Godot 4.4+).
+const TABLE_PAD_X := 8
+const TABLE_PAD_Y := 6
+
+
 static func table_bbcode(rows: Array) -> String:
 	if rows.is_empty():
 		return ""
@@ -156,18 +161,18 @@ static func table_bbcode(rows: Array) -> String:
 	var s := "[table=%d]" % cols
 	for ri in rows.size():
 		var r: Array = rows[ri]
-		# No cell borders: the rounded card around the table frames it; the header and every
-		# other row get a soft tint so rows stay easy to follow.
-		var bg := "#ffffff14" if ri == 0 else ("#ffffff06" if ri % 2 == 0 else "#00000000")
 		for ci in cols:
 			var cell := _inline(str(r[ci])) if ci < r.size() else ""
 			if ri == 0:
 				cell = "[b]%s[/b]" % cell
-			# Padding inside each cell (left, top, right, bottom) so text never touches the borders.
-			# Godot 4.3 leaves cell padding out of its column fitting (the table overflows), so
-			# there a space on each side stands in for it.
+			# [tcell] marks which cell the text is in, so message_view.gd's TableGrid can draw
+			# the grid lines and header inside the table's rounded card (Godot's own cell
+			# borders are square and would poke out of the corners).
+			cell = "[tcell r=%d c=%d]%s[/tcell]" % [ri, ci, cell]
+			# Padding inside each cell. Godot 4.3 leaves cell padding out of its column fitting
+			# (the table overflows), so there a space on each side stands in for it.
 			if Engine.get_version_info().hex >= 0x040400:
-				s += "[cell bg=%s padding=6,5,6,5]%s[/cell]" % [bg, cell]
+				s += "[cell padding=%d,%d,%d,%d]%s[/cell]" % [TABLE_PAD_X, TABLE_PAD_Y, TABLE_PAD_X, TABLE_PAD_Y, cell]
 			else:
-				s += "[cell bg=%s] %s [/cell]" % [bg, cell]
+				s += "[cell] %s [/cell]" % cell
 	return s + "[/table]"

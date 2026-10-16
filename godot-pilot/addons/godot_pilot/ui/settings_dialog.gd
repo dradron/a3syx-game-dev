@@ -77,7 +77,22 @@ func setup(p_plugin: EditorPlugin) -> void:
 	if EditorInterface.get_base_control() != null:
 		_scale = EditorInterface.get_editor_scale()
 	_build()
+	_align_buttons_right()
 	confirmed.connect(_save)
+
+
+## Save / Cancel at the bottom right instead of spread across the dialog. AcceptDialog puts
+## expanding spacers around its buttons; they become small fixed gaps and the row aligns
+## to the end.
+func _align_buttons_right() -> void:
+	var box := get_ok_button().get_parent() as BoxContainer
+	if box == null:
+		return
+	box.alignment = BoxContainer.ALIGNMENT_END
+	for c in box.get_children():
+		if c is Control and not c is BaseButton:
+			(c as Control).size_flags_horizontal = Control.SIZE_FILL
+			(c as Control).custom_minimum_size.x = 8 * _scale
 
 
 func open() -> void:
