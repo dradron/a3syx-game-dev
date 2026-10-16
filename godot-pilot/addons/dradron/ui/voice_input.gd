@@ -118,11 +118,11 @@ func _on_event(ev: Dictionary) -> void:
 			_ended = true
 
 
-## The new browser window takes focus; give it back to the editor.
+## The new browser window takes focus; give it back to the editor (a few times, as the window
+## may appear late). Timer callbacks are dropped safely if this node is freed meanwhile.
 func _refocus_editor() -> void:
 	for i in 3:
-		await get_tree().create_timer(0.6).timeout
-		DisplayServer.window_move_to_foreground()
+		get_tree().create_timer(0.6 * (i + 1)).timeout.connect(DisplayServer.window_move_to_foreground)
 
 
 func _exit_tree() -> void:

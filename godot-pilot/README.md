@@ -96,7 +96,12 @@ Signing in happens in Claude Code, Anthropic's own app. Dradron never handles yo
 
 ## Using the chat dock
 
-- Type a request and press **Enter** to send it (**Shift+Enter** inserts a new line). Click **Stop** to cancel at any point, even in the middle of a reply.
+- The chat sits in its own column on the right, and also has its own **Dradron** tab next to 2D / 3D / Script, where it fills the main view. Switching tabs moves the same chat, so a running task keeps going.
+- Type a request and press **Enter** to send it (**Shift+Enter** inserts a new line). Click **Stop** to cancel at any point, even in the middle of a reply; a command the agent is running (an export, a shell command) is ended too, including what it started.
+- **Queued messages**: while the agent works, press **Enter** to queue a message; it is sent when the current task finishes. **Send now** on a queued message stops the task and sends that message right away; **×** removes it. Stopping puts queued messages back in the input box.
+- **Voice**: click the microphone and speak; your words appear in the input box as you talk, with a waveform, a timer, **Stop** (keep the text) and **Send**. It uses the speech recognition of Microsoft Edge or Google Chrome, run in a private, hidden browser window with its own profile (your own browser is not touched), so it needs one of them and an internet connection. Set a language such as `en-US` in the editor setting `dradron/ui/voice_language`. Without Edge or Chrome, Windows voice typing (Win+H) is used.
+- **Long chats** show their latest turns and load earlier ones as you scroll up; at most 36 turns are drawn at a time, so long chats open and scroll quickly.
+- **Popups**: if a program started by a command shows an alert box (a Godot or Gradle error, say), Dradron reads it, closes it so the command can carry on, and tells the agent what it said (Windows). Dialogs the editor opens during a tool call are reported to the agent too and stay open for you.
 - **Tool cards** show each call's arguments, status (pending, awaiting approval, running, done, failed) and result. Click a card to expand it.
 - **Approvals**: write tools wait for **Approve**, **Reject** or **Always allow this session**. To skip approvals, enable *Auto-approve* in Settings. Terminal commands and editor scripts still ask unless you also allow them (or turn on *All permissions*).
 - **Images**: press **Ctrl+V** to paste a screenshot (e.g. after Win+Shift+S), drag images from the FileSystem dock or File Explorer onto the chat, or use **+ → Attach image… / Attach editor screenshot**. Large images are scaled to 1568 px.
@@ -388,10 +393,14 @@ Each tool returns `{ "ok": bool, "result": ..., "error": "..." }`. Screenshots a
 - **Editor snapshot**: each message carries a short `<editor_state>` block (project, scene tree, selection, open script, game status, latest error), so the model doesn't spend tool calls rediscovering them. Turn it off in *Settings > Agent > Editor state*.
 - **Compaction**: in long chats, older tool results, large tool inputs and old images are sent shortened (the newest two turns stay complete; the dock still shows everything). The cut-off moves in steps, so prompt caching keeps working.
 - The tool list is fixed for the duration of a message, again so the provider's prompt cache stays valid.
+- The editor snapshot is only sent again when something in it changed.
+- Results are compact JSON with float noise rounded (`0.785398185253143` becomes `0.7854`), terminal colour codes are stripped from command output, and results over the size limit are cut with a note (in the dock and over MCP).
+- Screenshots are 768 px on the long side by default; the agent can ask for more detail.
 
 ## Security and privacy
 
 - **No telemetry.** Dradron only talks to the model provider you configure, and to MCP clients on your own machine.
+- **Voice input** (only when you click the microphone) uses the speech recognition built into Microsoft Edge or Google Chrome, so your speech is sent to Microsoft's or Google's speech service by the browser. The browser window is private to Dradron (its own profile under your cache folder) and is closed when you stop. The voice page is served by the local MCP endpoint and only answers with a random key that is valid for one recording.
 - **Secrets stay out of the project.** API keys and the bridge token live in Godot's per-user editor settings. The discovery file lives in your user config folder. Chats are saved under `user://`. The test suite scans every file under `res://`, including `.godot/`, to make sure no key or token is written there.
 - **The bridge is local and authenticated.** It binds `127.0.0.1` only, and a client must send the token as its first message or it is disconnected. You can regenerate the token in Settings.
 - **Path checks.** Paths must start with `res://`, cannot contain `..` or escape the project, and cannot target `.godot/` or the plugin's own folder. Only text file types can be written.

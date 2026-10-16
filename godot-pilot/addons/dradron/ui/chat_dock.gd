@@ -2014,7 +2014,13 @@ func _flush_save() -> void:
 	# is megabytes of JSON); the run's end always saves.
 	var wait := SAVE_INTERVAL_MS - (Time.get_ticks_msec() - _last_save_ms)
 	if wait > 0 and agent != null and agent.running:
-		await get_tree().create_timer(wait / 1000.0).timeout
+		# A timer callback rather than await: dropped safely if the dock is freed meanwhile.
+		get_tree().create_timer(wait / 1000.0).timeout.connect(_save_now)
+		return
+	_save_now()
+
+
+func _save_now() -> void:
 	_save_pending = false
 	_save_chat()
 
