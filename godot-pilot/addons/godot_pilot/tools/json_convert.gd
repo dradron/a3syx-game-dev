@@ -495,3 +495,39 @@ static func _ok(v: Variant) -> Dictionary:
 
 static func _err(msg: String) -> Dictionary:
 	return {"ok": false, "value": null, "error": msg}
+
+
+# ---------------------------------------------------------------- safe text for the wire
+
+static var _ctrl_re: RegEx
+static var _ansi_re: RegEx
+
+
+## JSON.stringify, but valid for strict parsers. Godot leaves control characters (ESC from
+## terminal colours, \x01, ...) raw inside strings; Node and the model APIs reject that JSON
+## (Claude Code then drops the MCP connection). They are escaped as \u00XX here.
+static func stringify(value: Variant, indent: String = "") -> String:
+	var s := JSON.stringify(value, indent)
+	if _ctrl_re == null:
+		_ctrl_re = RegEx.create_from_string("[%s-%s%s%s%s-%s]" % [char(1), char(8), char(11), char(12), char(14), char(31)])
+	var matches := _ctrl_re.search_all(s)
+	if matches.is_empty():
+		return s
+	var out := PackedStringArray()
+	var last := 0
+	for m in matches:
+		out.append(s.substr(last, m.get_start() - last))
+		out.append("\\u%04x" % s.unicode_at(m.get_start()))
+		last = m.get_end()
+	out.append(s.substr(last))
+	return "".join(out)
+
+
+## Command output without terminal colour and cursor codes (noise for the model, and tokens).
+static func strip_ansi(text: String) -> String:
+	if not text.contains(char(27)):
+		return text
+	if _ansi_re == null:
+		# ESC then a CSI sequence (colours, cursor), an OSC sequence ending in BEL, or one character.
+		_ansi_re = RegEx.create_from_string(char(27) + "(\\[[0-9;?]*[ -/]*[@-~]|\\][^%s]*%s|[@-Z\\\\_-])" % [char(7), char(7)])
+	return _ansi_re.sub(text, "", true)

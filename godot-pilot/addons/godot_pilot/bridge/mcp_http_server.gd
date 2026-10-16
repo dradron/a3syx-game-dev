@@ -16,6 +16,7 @@ extends Node
 signal status_changed(status: String)
 
 const VERSION := "0.2.0"
+const JsonConvert = preload("../tools/json_convert.gd")
 const PROTOCOL_VERSIONS := ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 const MAX_REQUEST_BYTES := 16 * 1024 * 1024
 const REQUEST_TIMEOUT_MS := 15000
@@ -153,7 +154,7 @@ func _handle(c: Dictionary, req: Dictionary) -> void:
 		_respond(c, 404, "Not Found", "text/plain", "use /mcp")
 		return
 	if not _authorized(str(headers.get("authorization", ""))):
-		_respond(c, 401, "Unauthorized", "application/json", JSON.stringify({"jsonrpc": "2.0", "id": null,
+		_respond(c, 401, "Unauthorized", "application/json", JsonConvert.stringify({"jsonrpc": "2.0", "id": null,
 			"error": {"code": -32001, "message": "Missing or wrong bearer token (see GodotPilot settings)."}}))
 		return
 	match req.method:
@@ -167,7 +168,7 @@ func _handle(c: Dictionary, req: Dictionary) -> void:
 			return
 	var msg: Variant = JSON.parse_string(req.body)
 	if msg == null:
-		_respond(c, 400, "Bad Request", "application/json", JSON.stringify({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "Parse error"}}))
+		_respond(c, 400, "Bad Request", "application/json", JsonConvert.stringify({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "Parse error"}}))
 		return
 	var source := "claude_code" if str(headers.get("x-godotpilot-source", "")) == "claude_code" else "mcp"
 	var batch: Array = msg if typeof(msg) == TYPE_ARRAY else [msg]
@@ -181,7 +182,7 @@ func _handle(c: Dictionary, req: Dictionary) -> void:
 	if replies.is_empty():
 		_respond(c, 202, "Accepted", "text/plain", "")
 	else:
-		_respond(c, 200, "OK", "application/json", JSON.stringify(replies if typeof(msg) == TYPE_ARRAY else replies[0]))
+		_respond(c, 200, "OK", "application/json", JsonConvert.stringify(replies if typeof(msg) == TYPE_ARRAY else replies[0]))
 
 
 func _authorized(header: String) -> bool:
@@ -242,11 +243,11 @@ static func to_mcp_result(r: Dictionary) -> Dictionary:
 	var content: Array = []
 	if r.get("ok", false):
 		var res: Variant = r.get("result")
-		content.append({"type": "text", "text": res if typeof(res) == TYPE_STRING else JSON.stringify(res, "  ")})
+		content.append({"type": "text", "text": res if typeof(res) == TYPE_STRING else JsonConvert.stringify(res, "  ")})
 	else:
 		var text := "Error: " + str(r.get("error", "unknown error"))
 		if r.get("result") != null:
-			text += "\n" + JSON.stringify(r.result, "  ")
+			text += "\n" + JsonConvert.stringify(r.result, "  ")
 		content.append({"type": "text", "text": text})
 	for img in r.get("images", []):
 		content.append({"type": "image", "data": img.data, "mimeType": img.get("mime_type", "image/png")})

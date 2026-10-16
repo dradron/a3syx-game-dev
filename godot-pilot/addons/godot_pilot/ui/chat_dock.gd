@@ -249,7 +249,7 @@ func _build_ui() -> void:
 	var pad := MarginContainer.new()
 	pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	pad.add_theme_constant_override("margin_left", int(4 * _scale))
-	pad.add_theme_constant_override("margin_right", int(10 * _scale))
+	pad.add_theme_constant_override("margin_right", int(4 * _scale))
 	pad.add_theme_constant_override("margin_top", int(6 * _scale))
 	pad.add_theme_constant_override("margin_bottom", int(6 * _scale))
 	_scroll.add_child(pad)

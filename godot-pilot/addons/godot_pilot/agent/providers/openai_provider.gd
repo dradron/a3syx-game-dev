@@ -47,7 +47,7 @@ static func convert_messages(messages: Array) -> Array:
 			var calls: Array = []
 			for b in m.content:
 				if b.get("type") == "tool_use":
-					calls.append({"id": b.id, "type": "function", "function": {"name": b.name, "arguments": JSON.stringify(b.get("input", {}))}})
+					calls.append({"id": b.id, "type": "function", "function": {"name": b.name, "arguments": JsonConvert.stringify(b.get("input", {}))}})
 			if not calls.is_empty():
 				msg["tool_calls"] = calls
 				if msg.content == "":
@@ -97,7 +97,7 @@ func send(tree: SceneTree, system: String, messages: Array, tools: Array) -> Dic
 	var on_chunk := func(bytes: PackedByteArray) -> void:
 		for line in lines.feed(bytes):
 			_line(line, state)
-	var r := await http_stream(tree, HTTPClient.METHOD_POST, url, _headers(), JSON.stringify(build_body(system, messages, tools)), on_chunk)
+	var r := await http_stream(tree, HTTPClient.METHOD_POST, url, _headers(), JsonConvert.stringify(build_body(system, messages, tools)), on_chunk)
 	_line(lines.flush(), state)
 	var message := _assemble(state)
 	if r.cancelled:

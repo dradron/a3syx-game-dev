@@ -13,6 +13,7 @@ extends Node
 signal status_changed(status: String)
 
 const Settings = preload("../settings.gd")
+const JsonConvert = preload("../tools/json_convert.gd")
 const AUTH_TIMEOUT_MS := 5000
 const CLOSE_UNAUTHORIZED := 4001
 
@@ -150,7 +151,7 @@ func _send(client: Dictionary, payload: Dictionary) -> void:
 	var ws: WebSocketPeer = client.ws
 	if ws.get_ready_state() != WebSocketPeer.STATE_OPEN:
 		return
-	ws.send_text(JSON.stringify(payload))
+	ws.send_text(JsonConvert.stringify(payload))
 
 
 static func _constant_time_equals(a: String, b: String) -> bool:

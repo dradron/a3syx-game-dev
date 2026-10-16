@@ -130,7 +130,7 @@ func send(tree: SceneTree, system: String, messages: Array, tools: Array) -> Dic
 	var on_chunk := func(bytes: PackedByteArray) -> void:
 		for line in lines.feed(bytes):
 			_sse_line(line, state)
-	var r := await http_stream(tree, HTTPClient.METHOD_POST, url, _headers(beta), JSON.stringify(body), on_chunk)
+	var r := await http_stream(tree, HTTPClient.METHOD_POST, url, _headers(beta), JsonConvert.stringify(body), on_chunk)
 	_sse_line(lines.flush(), state)
 	_sse_line("", state)
 	var message := _assemble(state)

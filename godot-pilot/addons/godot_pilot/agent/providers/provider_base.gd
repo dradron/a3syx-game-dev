@@ -16,6 +16,8 @@ extends RefCounted
 ## and returns:
 ##   { ok, message, stop_reason, error, status, retryable, retry_after, streamed, cancelled }
 
+const JsonConvert = preload("../../tools/json_convert.gd")
+
 signal stream_event(event: Dictionary)
 
 const CONNECT_TIMEOUT_MS := 30000

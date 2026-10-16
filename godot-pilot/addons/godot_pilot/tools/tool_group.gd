@@ -168,6 +168,7 @@ func _wait_process(pid: int, log_path: String, timeout_ms: int) -> Dictionary:
 		await tree.process_frame
 	var code := int(OS.call("get_process_exit_code", pid)) if OS.has_method("get_process_exit_code") else 0
 	var text := FileAccess.get_file_as_string(log_path).replace("\r", "") if FileAccess.file_exists(log_path) else ""
+	text = JsonConvert.strip_ansi(text)
 	DirAccess.remove_absolute(log_path)
 	return {"code": -1 if timed_out else code, "output": text, "timed_out": timed_out}
 

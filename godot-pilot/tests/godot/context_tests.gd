@@ -84,6 +84,18 @@ func _test_editor_state() -> void:
 	var JC = preload("res://addons/godot_pilot/tools/json_convert.gd")
 	check(JSON.stringify(JC.to_json(Vector2(0.785398185253143, 3))) in ["[0.7854,3.0]", "[0.7854,3]"], "float noise is rounded in results", JSON.stringify(JC.to_json(Vector2(0.785398185253143, 3))))
 	check(JC.to_json(0.0000123) == 0.0000123 and JC.to_json(7) == 7, "tiny floats and ints are kept")
+	# Terminal colour codes in tool output must not produce JSON that strict parsers reject.
+	var esc := char(27)
+	var raw := "ok " + esc + "[92m[ DONE ]" + esc + "[0m " + char(1) + " tab\tline\n"
+	var wire: String = JC.stringify({"text": raw})
+	var bad := false
+	for i in wire.length():
+		var u := wire.unicode_at(i)
+		if u < 32:
+			bad = true
+	check(not bad and wire.contains("\\u001b"), "control characters are escaped on the wire", wire)
+	check(JSON.parse_string(wire) is Dictionary and JSON.parse_string(wire).text == raw, "escaped JSON parses back to the same text")
+	check(JC.strip_ansi(esc + "[92m[ DONE ]" + esc + "[39m done") == "[ DONE ] done", "terminal colour codes are stripped from output", JC.strip_ansi(esc + "[92m[ DONE ]" + esc + "[39m done"))
 	loop = null
 
 

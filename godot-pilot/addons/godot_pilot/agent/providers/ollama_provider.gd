@@ -81,7 +81,7 @@ func send(tree: SceneTree, system: String, messages: Array, tools: Array) -> Dic
 	var on_chunk := func(bytes: PackedByteArray) -> void:
 		for line in lines.feed(bytes):
 			_line(line, state)
-	var r := await http_stream(tree, HTTPClient.METHOD_POST, url, PackedStringArray(["Content-Type: application/json"]), JSON.stringify(build_body(system, messages, tools)), on_chunk)
+	var r := await http_stream(tree, HTTPClient.METHOD_POST, url, PackedStringArray(["Content-Type: application/json"]), JsonConvert.stringify(build_body(system, messages, tools)), on_chunk)
 	_line(lines.flush(), state)
 	var message := _assemble(state)
 	if r.cancelled:
