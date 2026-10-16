@@ -8,6 +8,7 @@ signal settings_saved()
 const Settings = preload("../settings.gd")
 const AgentLoop = preload("../agent/agent_loop.gd")
 const ClaudeCodeSession = preload("../agent/claude_code_session.gd")
+const Updater = preload("updater.gd")
 const CLAUDE_CODE_DOCS := "https://code.claude.com/docs/en/setup"
 
 const PROVIDER_LABELS := {
@@ -98,6 +99,17 @@ func _build() -> void:
 	root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(root)
 
+	var ugrid := _section(root, "Updates")
+	var update_row := HBoxContainer.new()
+	_version_label = Label.new()
+	_version_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	update_row.add_child(_version_label)
+	var update_btn := Button.new()
+	update_btn.text = "Install update…"
+	update_btn.tooltip_text = "Pick a GodotPilot zip. GodotPilot switches itself off, replaces its files and switches back on, so you don't need to delete the addon or restart the editor."
+	update_btn.pressed.connect(_pick_update)
+	update_row.add_child(update_btn)
+	_row(ugrid, "GodotPilot", update_row)
 	var grid := _section(root, "Model provider")
 	_provider = OptionButton.new()
 	for p in Settings.PROVIDERS:
@@ -268,6 +280,7 @@ func _build() -> void:
 	root.add_child(_info)
 
 
+
 func _section(root: VBoxContainer, label: String) -> GridContainer:
 	var title_label := Label.new()
 	title_label.text = label
@@ -322,6 +335,7 @@ func _load_global() -> void:
 	_token.text = str(Settings.get_value("bridge/token"))
 	_server_cmd.text = str(Settings.get_value("mcp/server_command"))
 	_load_tool_groups()
+	_version_label.text = "Installed: " + Updater.installed_version(_addon_dir())
 	_info.text = "Bridge: %s" % (plugin.bridge.get_status() if plugin != null and plugin.bridge != null else "?")
 
 
@@ -569,6 +583,70 @@ func _on_claude_sign_in() -> void:
 			break
 	if my_poll == _login_poll and is_inside_tree():
 		_refresh_claude_status()
+
+
+# ---------------------------------------------------------------- updates
+
+var _version_label: Label
+var _update_dialog: EditorFileDialog
+var _update_confirm: ConfirmationDialog
+var _pending_package: Dictionary = {}
+
+
+func _addon_dir() -> String:
+	return get_script().resource_path.get_base_dir().get_base_dir()
+
+
+func _pick_update() -> void:
+	if _update_dialog == null:
+		_update_dialog = EditorFileDialog.new()
+		_update_dialog.file_mode = EditorFileDialog.FILE_MODE_OPEN_FILE
+		_update_dialog.access = EditorFileDialog.ACCESS_FILESYSTEM
+		_update_dialog.title = "Choose a GodotPilot zip"
+		_update_dialog.add_filter("*.zip", "GodotPilot package")
+		_update_dialog.file_selected.connect(_on_update_file)
+		add_child(_update_dialog)
+	_update_dialog.popup_file_dialog()
+
+
+func _on_update_file(path: String) -> void:
+	var pkg := Updater.read_package(path)
+	if not pkg.ok:
+		_show_update_message(str(pkg.error))
+		return
+	_pending_package = pkg
+	if _update_confirm == null:
+		_update_confirm = ConfirmationDialog.new()
+		_update_confirm.title = "Install GodotPilot update"
+		_update_confirm.ok_button_text = "Install"
+		_update_confirm.confirmed.connect(_install_update)
+		add_child(_update_confirm)
+	var installed := Updater.installed_version(_addon_dir())
+	var note := "" if pkg.version != installed else "\nThis is the version you already have; it will be reinstalled."
+	_update_confirm.dialog_text = "Install GodotPilot %s (installed: %s)?\n\nGodotPilot switches off for a moment, replaces its files and switches back on. Your chats and settings are kept.%s" % [pkg.version, installed, note]
+	_update_confirm.popup_centered()
+
+
+func _install_update() -> void:
+	if _pending_package.is_empty():
+		return
+	var dock: Variant = plugin.get("dock") if plugin != null else null
+	if dock != null and dock.get("agent") != null and dock.agent.running:
+		_show_update_message("GodotPilot is working on a task. Stop it or wait until it finishes, then install the update.")
+		return
+	hide()
+	Updater.start(_pending_package, _addon_dir())
+	_pending_package = {}
+
+
+func _show_update_message(text: String) -> void:
+	var msg := AcceptDialog.new()
+	msg.title = "GodotPilot update"
+	msg.dialog_text = text
+	add_child(msg)
+	msg.confirmed.connect(msg.queue_free)
+	msg.canceled.connect(msg.queue_free)
+	msg.popup_centered()
 
 
 # ---------------------------------------------------------------- tool profile

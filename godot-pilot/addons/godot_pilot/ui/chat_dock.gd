@@ -80,6 +80,10 @@ func _ready() -> void:
 	# cards, Copy buttons, approvals, settings) and the popovers opened from the dock.
 	_apply_pointer_cursor(self)
 	get_tree().node_added.connect(_on_node_added)
+	if Engine.has_meta("godot_pilot_updated_to"):
+		var v := str(Engine.get_meta("godot_pilot_updated_to"))
+		Engine.remove_meta("godot_pilot_updated_to")
+		_messages.add_notice.call_deferred("GodotPilot updated to %s." % v)
 	agent = AgentLoop.new(plugin.registry, plugin.executor, get_tree())
 	agent.plugin = plugin
 	agent.turn_started.connect(_on_turn_started)
@@ -1285,7 +1289,7 @@ func on_addon_updated() -> void:
 	if _addon_updated:
 		return
 	_addon_updated = true
-	_messages.add_action_notice("GodotPilot was updated. Restart the editor to load the new version; running the old and new code together can crash Godot.", "Restart editor", func() -> void: EditorInterface.restart_editor(true), true)
+	_messages.add_action_notice("GodotPilot was updated. Restart the editor to load the new version; running the old and new code together can crash Godot. Next time use Settings → Install update…, which needs no restart.", "Restart editor", func() -> void: EditorInterface.restart_editor(true), true)
 	_scroll_to_end()
 
 

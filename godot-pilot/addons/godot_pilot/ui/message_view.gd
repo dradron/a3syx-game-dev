@@ -347,11 +347,12 @@ class ChevronButton:
 		mouse_exited.connect(queue_redraw)
 
 	func _draw() -> void:
-		var c := (size * 0.5).floor()
-		var w := maxf(1.0, roundf(1.5 * s))
+		# A 45° chevron on whole pixels: diagonals at exactly 45° stay crisp when smoothed.
+		var w := maxf(1.5, roundf(1.75 * s))
 		var hw := roundf(4.0 * s)
-		var hh := roundf(2.5 * s) * (-1.0 if expanded else 1.0)
-		var ink := Color(1, 1, 1, 0.9 if is_hovered() else 0.55)
+		var hh := hw * 0.5 * (-1.0 if expanded else 1.0)
+		var c := (size * 0.5).floor() + Vector2(0.5, 0.5)
+		var ink := Color(1, 1, 1, 0.92 if is_hovered() else 0.6)
 		draw_polyline(PackedVector2Array([c + Vector2(-hw, -hh), c + Vector2(0, hh), c + Vector2(hw, -hh)]), ink, w, true)
 
 

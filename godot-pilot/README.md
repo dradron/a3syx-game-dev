@@ -57,7 +57,9 @@ Requirements: **Godot 4.3 or newer** (tested on 4.3 and 4.7). The plugin is pure
 
 ### Updating
 
-Import the new zip the same way (overwrite the files), then **restart the editor** (Project → Reload Current Project). Godot hot-reloads changed scripts into the running plugin, and a task that was in progress can crash the editor when it resumes inside the replaced code. GodotPilot notices when its files change and shows a **Restart editor** button; new messages wait until you restart. To be extra safe, disable the plugin before importing and enable it again afterwards.
+Open **Settings (gear) → Updates → Install update…** and pick the new zip. GodotPilot checks the package, switches itself off, replaces its files in `addons/godot_pilot`, switches back on and says "GodotPilot updated to vX" in the chat. Chats and settings are kept, and there is no need to delete the addon or restart the editor. (Updates are refused while the agent is working; stop it or let it finish first.)
+
+Importing the zip through the AssetLib tab instead also works, but then **restart the editor** right afterwards: Godot hot-reloads changed scripts into the running plugin, and a task in progress can crash the editor. GodotPilot notices when its files change this way and shows a **Restart editor** button.
 
 ## Choose a model provider
 
