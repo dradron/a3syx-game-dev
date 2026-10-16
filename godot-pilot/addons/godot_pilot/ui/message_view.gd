@@ -380,22 +380,11 @@ class ToolCard:
 	signal decided(decision: String)
 	signal status_changed(status: String)
 
-	const ICONS := {
-		"pending": "○", "awaiting approval": "◐", "running": "◌",
-		"done": "✓", "failed": "✕", "rejected": "⊘",
-	}
-	const COLORS := {
-		"pending": Color(0.6, 0.64, 0.72), "awaiting approval": Color(1.0, 0.7, 0.3),
-		"running": Color(0.45, 0.68, 1.0), "done": Color(0.45, 0.82, 0.55),
-		"failed": Color(1.0, 0.5, 0.5), "rejected": Color(0.75, 0.6, 0.6),
-	}
-	const SPIN := ["◐", "◓", "◑", "◒"]
-
 	var call_id := ""
 	var tool_name := ""
 	var source := "chat"
 	var header: Button
-	var status_label: Label
+	var status_label: StatusIcon
 	var body: PanelContainer
 	var args_label: RichTextLabel
 	var result_label: RichTextLabel
@@ -415,11 +404,8 @@ class ToolCard:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", int(4 * scale))
 		add_child(row)
-		status_label = Label.new()
-		status_label.custom_minimum_size.x = 10 * scale
-		status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		status_label.add_theme_stylebox_override("normal", StyleBoxEmpty.new())  # the editor theme pads labels
-		status_label.mouse_filter = Control.MOUSE_FILTER_STOP
+		status_label = StatusIcon.new()
+		status_label.setup(scale)
 		row.add_child(status_label)
 		header = Button.new()
 		header.flat = true
@@ -515,18 +501,11 @@ class ToolCard:
 
 	func set_status(s: String) -> void:
 		_status = s
-		status_label.text = ICONS.get(s, "•")
-		status_label.add_theme_color_override("font_color", COLORS.get(s, Color.WHITE))
-		status_label.tooltip_text = s
-		set_process(s == "running")
+		status_label.set_state(s)
 		status_changed.emit(s)
 
 	func get_status() -> String:
 		return _status
-
-	func _process(_delta: float) -> void:
-		if _status == "running":
-			status_label.text = SPIN[(Time.get_ticks_msec() / 120) % SPIN.size()]
 
 	func set_result(r: Dictionary) -> void:
 		var ok: bool = r.get("ok", false)
@@ -586,6 +565,71 @@ class ToolCard:
 	## The call in plain words for its status, e.g. "Editing hud.gd".
 	func describe() -> String:
 		return ToolText.describe(tool_name, args, _status)
+
+
+# ---------------------------------------------------------------- status icon
+
+## Drawn status icon for tool rows: a spinning circular loader while running, a check mark
+## when done, ✕ when failed, a dot while waiting for approval, a slash when skipped. Drawn
+## rather than font glyphs, so it looks the same with any editor font and scale.
+class StatusIcon:
+	extends Control
+	const COLORS := {
+		"pending": Color(0.6, 0.64, 0.72), "awaiting approval": Color(1.0, 0.7, 0.3),
+		"running": Color(0.45, 0.68, 1.0), "done": Color(0.45, 0.82, 0.55),
+		"failed": Color(1.0, 0.5, 0.5), "rejected": Color(0.75, 0.6, 0.6),
+	}
+	const GLYPHS := {
+		"pending": "○", "awaiting approval": "◐", "running": "◌",
+		"done": "✓", "failed": "✕", "rejected": "⊘",
+	}
+	var state := "pending"
+	var s := 1.0
+	## The state as a character, for tests and accessibility text.
+	var text: String:
+		get:
+			return GLYPHS.get(state, "•")
+
+	func setup(scale: float) -> void:
+		s = scale
+		# As tall as the first text line, so it lines up with it when the text wraps.
+		custom_minimum_size = Vector2(12, 18) * scale
+		size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		mouse_filter = Control.MOUSE_FILTER_STOP
+
+	func set_state(st: String) -> void:
+		state = st
+		tooltip_text = st
+		set_process(st == "running")
+		queue_redraw()
+
+	func _process(_delta: float) -> void:
+		queue_redraw()
+
+	func _draw() -> void:
+		var c := Vector2(size.x * 0.5, minf(size.y, 18.0 * s) * 0.5)
+		var r := 5.0 * s
+		var w := maxf(1.5, 1.6 * s)
+		var col: Color = COLORS.get(state, Color.WHITE)
+		match state:
+			"running":
+				var a := fmod(Time.get_ticks_msec() / 1000.0 * TAU * 1.3, TAU)
+				draw_arc(c, r, 0.0, TAU, 32, Color(col, 0.18), w, true)
+				draw_arc(c, r, a, a + TAU * 0.28, 16, col, w, true)
+			"done":
+				draw_polyline(PackedVector2Array([c + Vector2(-0.6, 0.0) * r, c + Vector2(-0.15, 0.45) * r, c + Vector2(0.65, -0.45) * r]), col, w, true)
+			"failed":
+				var d := 0.5 * r
+				draw_line(c + Vector2(-d, -d), c + Vector2(d, d), col, w, true)
+				draw_line(c + Vector2(-d, d), c + Vector2(d, -d), col, w, true)
+			"awaiting approval":
+				draw_arc(c, r, 0.0, TAU, 32, col, w, true)
+				draw_circle(c, r * 0.4, col)
+			"rejected":
+				draw_arc(c, r, 0.0, TAU, 32, col, w, true)
+				draw_line(c + Vector2(-0.6, 0.6) * r, c + Vector2(0.6, -0.6) * r, col, w, true)
+			_:
+				draw_arc(c, r * 0.8, 0.0, TAU, 32, Color(col, 0.6), w, true)
 
 
 # ---------------------------------------------------------------- plain-language tool lines
@@ -780,10 +824,8 @@ class ToolText:
 ## Opens by itself when a call inside needs approval.
 class ToolGroup:
 	extends VBoxContainer
-	const SPIN := ["◐", "◓", "◑", "◒"]
-
 	var header: Button
-	var status_label: Label
+	var status_label: StatusIcon
 	var list: VBoxContainer
 	var cards: Array = []
 	var _expanded := false
@@ -794,10 +836,8 @@ class ToolGroup:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", int(4 * scale))
 		add_child(row)
-		status_label = Label.new()
-		status_label.custom_minimum_size.x = 10 * scale
-		status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		status_label.add_theme_stylebox_override("normal", StyleBoxEmpty.new())  # the editor theme pads labels
+		status_label = StatusIcon.new()
+		status_label.setup(scale)
 		row.add_child(status_label)
 		header = Button.new()
 		header.flat = true
@@ -845,10 +885,6 @@ class ToolGroup:
 	func is_expanded() -> bool:
 		return _expanded
 
-	func _process(_delta: float) -> void:
-		if _busy:
-			status_label.text = SPIN[(Time.get_ticks_msec() / 120) % SPIN.size()]
-
 	func _refresh() -> void:
 		var counts := {}
 		var order: Array = []
@@ -882,37 +918,31 @@ class ToolGroup:
 		header.text = "%s  %s" % [summary, "▾" if _expanded else "▸"]
 		header.tooltip_text = "%d tool calls. Click to %s." % [cards.size(), "collapse" if _expanded else "show them"]
 		if waiting:
-			status_label.text = "◐"
-			status_label.add_theme_color_override("font_color", Color(1.0, 0.7, 0.3))
+			status_label.set_state("awaiting approval")
 			if not _expanded:
 				set_expanded(true)  # the user has to see the Approve buttons
 		elif _busy:
-			status_label.add_theme_color_override("font_color", Color(0.45, 0.68, 1.0))
+			status_label.set_state("running")
 		elif failed > 0:
-			status_label.text = "✕"
-			status_label.add_theme_color_override("font_color", Color(1.0, 0.5, 0.5))
+			status_label.set_state("failed")
 		else:
-			status_label.text = "✓"
-			status_label.add_theme_color_override("font_color", Color(0.45, 0.82, 0.55))
-		set_process(_busy and not waiting)
+			status_label.set_state("done")
 
 
 # ---------------------------------------------------------------- working indicator
 
 class WorkingRow:
 	extends HBoxContainer
-	const SPIN := ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
-	var _spin: Label
+	var _spin: StatusIcon
 	var _label: Label
 	var _meta: Label  # elapsed time and tokens, dimmer, after the phase
 
 	func setup(scale: float) -> void:
 		add_theme_constant_override("separation", int(4 * scale))
-		_spin = Label.new()
-		_spin.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
-		_spin.custom_minimum_size.x = 10 * scale
-		_spin.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		_spin.add_theme_color_override("font_color", Color(0.45, 0.68, 1.0))
+		_spin = StatusIcon.new()
+		_spin.setup(scale)
+		_spin.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		_spin.set_state("running")
 		add_child(_spin)
 		_label = Label.new()
 		_label.add_theme_font_size_override("font_size", int(12 * scale))
@@ -928,9 +958,6 @@ class WorkingRow:
 
 	func set_meta_text(t: String) -> void:
 		_meta.text = ("  ·  " + t) if t != "" else ""
-
-	func _process(_delta: float) -> void:
-		_spin.text = SPIN[(Time.get_ticks_msec() / 90) % SPIN.size()]
 
 
 ## Shared widget helpers (inner classes cannot call the outer script's static functions).

@@ -96,7 +96,7 @@ func run(plugin: EditorPlugin) -> void:
 			if c is RichTextLabel:
 				texts.append((c as RichTextLabel).get_parsed_text())
 		check(texts.any(func(t: String) -> bool: return t.contains("Godot closed while GodotPilot was working")), "user is told the task was interrupted", texts)
-		check(new_dock._prompt.placeholder_text == "Add a follow-up", "ready to continue the conversation")
+		check(new_dock._prompt.placeholder_text == "Reply or ask a follow-up…", "ready to continue the conversation")
 
 	print("\n-- secrets")
 	ProjectSettings.save()

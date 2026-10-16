@@ -202,7 +202,7 @@ func _build_ui() -> void:
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.add_theme_color_override("font_color", Color(0.78, 0.82, 0.9))
 	top.add_child(title)
-	var icon_size := Vector2(28, 28) * _scale
+	var icon_size := Vector2(24, 24) * _scale
 	_new_btn = IconButton.new("plus")
 	_new_btn.tooltip_text = "New chat"
 	_new_btn.custom_minimum_size = icon_size
@@ -282,11 +282,19 @@ func _build_ui() -> void:
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", int(4 * _scale))
 	composer.add_child(col)
+	# Grip on top of the input: drag to resize it, double-click to reset.
+	var grip := ResizeHandle.new()
+	grip.setup(_scale)
+	grip.dragged.connect(func(dy: float) -> void: _set_prompt_height(_prompt.custom_minimum_size.y - dy))
+	grip.released.connect(_save_prompt_height)
+	grip.reset.connect(_reset_prompt_height)
+	col.add_child(grip)
 	_attach_row = HFlowContainer.new()
 	_attach_row.visible = false
 	col.add_child(_attach_row)
 	_prompt = TextEdit.new()
-	_prompt.custom_minimum_size.y = 56 * _scale
+	_prompt.custom_minimum_size.y = clampf(float(Settings.get_value("ui/prompt_height")), 40.0, 600.0) * _scale
+	_prompt.tooltip_text = "Enter to send, Shift+Enter for a new line"
 	_prompt.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	for state in ["normal", "focus", "read_only"]:
 		_prompt.add_theme_stylebox_override(state, StyleBoxEmpty.new())
@@ -375,7 +383,25 @@ func _update_send_button() -> void:
 
 func _update_placeholder() -> void:
 	var has_history: bool = agent != null and not agent.history.is_empty()
-	_prompt.placeholder_text = "Add a follow-up" if has_history else "Ask GodotPilot…  (Enter to send, Shift+Enter for a new line)"
+	_prompt.placeholder_text = "Reply or ask a follow-up…" if has_history else "What are we building today?"
+
+
+## Default input height (unscaled px); the user can drag the grip to change it.
+const PROMPT_HEIGHT := 56.0
+
+
+func _set_prompt_height(h: float) -> void:
+	var max_h := maxf(80.0 * _scale, size.y * 0.6)
+	_prompt.custom_minimum_size.y = clampf(h, 40.0 * _scale, max_h)
+
+
+func _save_prompt_height() -> void:
+	Settings.set_value("ui/prompt_height", roundf(_prompt.custom_minimum_size.y / _scale))
+
+
+func _reset_prompt_height() -> void:
+	_set_prompt_height(PROMPT_HEIGHT * _scale)
+	_save_prompt_height()
 
 
 func _on_send_pressed() -> void:
@@ -699,33 +725,43 @@ class TopIcons:
 	## size and colour so they match exactly whatever the editor theme's icons look like.
 	static func draw(ci: CanvasItem, kind: String, area: Vector2, hot: bool) -> void:
 		var d := minf(area.x, area.y)
-		var c := area * 0.5
+		var scale := d / 24.0  # buttons are 24 px at editor scale 1
+		# Whole-pixel stroke and centre, so edges fall on pixel boundaries and stay sharp.
+		var w := maxf(1.0, roundf(1.5 * scale))
+		var c := (area * 0.5).floor()
+		if int(w) % 2 == 1:
+			c += Vector2(0.5, 0.5)  # odd widths are sharp when centred on a pixel's middle
 		if hot:
-			ci.draw_circle(c, d * 0.5, Color(1, 1, 1, 0.1))
-		var ink := Color(1, 1, 1, 0.9 if hot else 0.72)
-		var w := maxf(1.5, d * 0.07)
+			if Engine.get_version_info().hex >= 0x040400:
+				ci.call("draw_circle", area * 0.5, d * 0.5, Color(1, 1, 1, 0.1), true, -1.0, true)
+			else:
+				ci.draw_circle(area * 0.5, d * 0.5, Color(1, 1, 1, 0.1))
+		var ink := Color(1, 1, 1, 0.92 if hot else 0.72)
+		var g := roundf(15.0 * scale)  # glyph size
 		match kind:
 			"plus":
-				var arm := d * 0.24
-				ci.draw_line(c - Vector2(arm, 0), c + Vector2(arm, 0), ink, w, true)
-				ci.draw_line(c - Vector2(0, arm), c + Vector2(0, arm), ink, w, true)
+				# Solid rectangles: perfectly crisp horizontal and vertical strokes.
+				var arm := roundf(g * 0.5)
+				var o := (area * 0.5).floor() - Vector2(floorf(w * 0.5), floorf(w * 0.5))
+				ci.draw_rect(Rect2(o.x - arm + floorf(w * 0.5), o.y, arm * 2.0, w), ink)
+				ci.draw_rect(Rect2(o.x, o.y - arm + floorf(w * 0.5), w, arm * 2.0), ink)
 			"history":
 				# A clock face whose rim is an arrow turning back (counter-clockwise).
-				var r := d * 0.3
+				var r := roundf(g * 0.47)
 				var a0 := -PI * 0.8
-				ci.draw_arc(c, r, a0, a0 + TAU * 0.8, 40, ink, w, true)
-				# Chevron arrowhead at the open end, pointing back along the rim.
+				ci.draw_arc(c, r, a0, a0 + TAU * 0.8, 48, ink, w, true)
 				var p := c + Vector2(cos(a0), sin(a0)) * r
 				var back := Vector2(-sin(a0), cos(a0))  # along the rim, away from the tip
 				var radial := Vector2(cos(a0), sin(a0))
-				var h := d * 0.12
+				var h := roundf(g * 0.2)
 				ci.draw_polyline(PackedVector2Array([p + back * h + radial * h, p, p + back * h - radial * h]), ink, w, true)
-				ci.draw_line(c, c + Vector2(0, -r * 0.55), ink, w, true)
-				ci.draw_line(c, c + Vector2(r * 0.4, r * 0.3), ink, w, true)
+				# Hands: straight up, then down-right; the vertical one snapped to the pixel grid.
+				ci.draw_rect(Rect2(c.x - w * 0.5, c.y - roundf(r * 0.55), w, roundf(r * 0.55) + w * 0.5), ink)
+				ci.draw_line(c, c + Vector2(roundf(r * 0.42), roundf(r * 0.3)), ink, w, true)
 			"gear":
 				var teeth := 8
-				var r_out := d * 0.32
-				var r_in := d * 0.24
+				var r_out := roundf(g * 0.5)
+				var r_in := roundf(g * 0.37)
 				var pts := PackedVector2Array()
 				for i in teeth * 4:
 					# Each tooth: two points on the outer radius, two on the inner one.
@@ -734,7 +770,7 @@ class TopIcons:
 					pts.append(c + Vector2(cos(a), sin(a)) * r)
 				pts.append(pts[0])
 				ci.draw_polyline(pts, ink, w, true)
-				ci.draw_arc(c, d * 0.1, 0.0, TAU, 24, ink, w, true)
+				ci.draw_arc(c, roundf(g * 0.16), 0.0, TAU, 24, ink, w, true)
 
 
 	static func flat_styles(b: BaseButton) -> void:
@@ -855,47 +891,81 @@ class SendButton:
 		mouse_entered.connect(queue_redraw)
 		mouse_exited.connect(queue_redraw)
 
+	## A plain grey disc with a thin arrow (no rim); brighter when there is something to send,
+	## a rounded stop square while running.
 	func _draw() -> void:
 		var d := minf(size.x, size.y)
 		var c := size * 0.5
-		var r := d * 0.5
+		var r := d * 0.5 - 1.0
 		var hover := is_hovered()
-		var fill: Color
-		var ink: Color
-		if running or ready_to_send:
-			fill = accent.lightened(0.12) if hover else accent
-			ink = Color(0.08, 0.09, 0.12)
+		var active := running or ready_to_send
+		var fill := Color(1, 1, 1, (0.30 if hover else 0.24) if active else (0.14 if hover else 0.1))
+		var ink := Color(1, 1, 1, 0.95 if active else 0.42)
+		# One filled disc. A smoothing rim drawn over a translucent fill shows up as a light
+		# border, so smoothing comes from draw_circle's own antialiasing (Godot 4.4+).
+		if Engine.get_version_info().hex >= 0x040400:
+			call("draw_circle", c, r, fill, true, -1.0, true)
 		else:
-			fill = Color(1, 1, 1, 0.16 if hover else 0.1)
-			ink = Color(1, 1, 1, 0.45)
-		# Filled disc plus an antialiased rim (draw_circle has no smoothing on Godot 4.3).
-		draw_circle(c, r - 1.0, fill)
-		draw_arc(c, r - 1.0, 0.0, TAU, 64, fill, 2.0, true)
+			draw_circle(c, r, fill)
+		var w := maxf(1.5, d * 0.065)
 		if running:
-			var s := d * 0.28
-			_smooth_polygon(PackedVector2Array([
-				c + Vector2(-s, -s) * 0.5, c + Vector2(s, -s) * 0.5,
-				c + Vector2(s, s) * 0.5, c + Vector2(-s, s) * 0.5]), ink)
+			var half := d * 0.13
+			var sq := StyleBoxFlat.new()
+			sq.bg_color = ink
+			sq.set_corner_radius_all(int(maxf(1.0, d * 0.05)))
+			sq.anti_aliasing = true
+			draw_style_box(sq, Rect2(c - Vector2(half, half), Vector2(half, half) * 2.0))
 			return
-		# Paper plane, tilted up and to the right like a "send" icon, optically centred.
-		var k := d * 0.5
-		var o := c + Vector2(d * 0.04, 0)  # nudged right so it looks optically centred
-		var shape := [
-			Vector2(0.48, 0.0),     # nose, pointing right
-			Vector2(-0.42, -0.40),  # upper wing tip
-			Vector2(-0.18, 0.0),    # tail notch
-			Vector2(-0.42, 0.40),   # lower wing tip
-		]
-		var pts := PackedVector2Array()
-		for v: Vector2 in shape:
-			pts.append(o + v * k)
-		_smooth_polygon(pts, ink)
+		# Thin right arrow: a shaft and an open chevron.
+		var tail := c + Vector2(-d * 0.22, 0)
+		var tip := c + Vector2(d * 0.22, 0)
+		var wing := d * 0.17
+		draw_line(tail, tip, ink, w, true)
+		draw_polyline(PackedVector2Array([tip + Vector2(-wing, -wing), tip, tip + Vector2(-wing, wing)]), ink, w, true)
 
-	func _smooth_polygon(points: PackedVector2Array, color: Color) -> void:
-		draw_colored_polygon(points, color)
-		var outline := points.duplicate()
-		outline.append(points[0])
-		draw_polyline(outline, color, 1.0, true)
+
+## Grip at the top of the input box (six dots); drag up or down to resize the input.
+class ResizeHandle:
+	extends Control
+	signal dragged(dy: float)
+	signal released()
+	signal reset()
+	var s := 1.0
+	var _dragging := false
+	var _hover := false
+
+	func setup(scale: float) -> void:
+		s = scale
+		custom_minimum_size = Vector2(0, 8) * scale
+		mouse_default_cursor_shape = Control.CURSOR_VSIZE
+		tooltip_text = "Drag to resize the input. Double-click to reset."
+		mouse_entered.connect(func() -> void: _hover = true; queue_redraw())
+		mouse_exited.connect(func() -> void: _hover = false; queue_redraw())
+
+	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+			if event.double_click:
+				reset.emit()
+			elif event.pressed:
+				_dragging = true
+			elif _dragging:
+				_dragging = false
+				released.emit()
+			queue_redraw()
+			accept_event()
+		elif event is InputEventMouseMotion and _dragging:
+			dragged.emit(event.relative.y)
+			accept_event()
+
+	func _draw() -> void:
+		var ink := Color(1, 1, 1, 0.6 if (_hover or _dragging) else 0.28)
+		var gap := roundf(3.0 * s)
+		var dot := maxf(1.0, roundf(1.5 * s))
+		var c := (size * 0.5).floor()
+		for row in 2:
+			for column in 3:
+				var p := c + Vector2((column - 1) * gap, (row - 0.5) * gap) - Vector2(dot, dot) * 0.5
+				draw_rect(Rect2(p.round(), Vector2(dot, dot)), ink)
 
 
 ## Small circular progress indicator for plan usage.
