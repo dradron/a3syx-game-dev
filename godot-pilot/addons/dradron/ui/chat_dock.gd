@@ -75,6 +75,8 @@ var _chat_id := ""
 var _chat_title := ""
 var _stick_to_bottom := true
 var _save_pending := false
+const SAVE_INTERVAL_MS := 1500
+var _last_save_ms := -SAVE_INTERVAL_MS
 var _active_model := ""  # exact model id reported for the latest reply
 
 
@@ -275,7 +277,7 @@ func _build_ui() -> void:
 	_messages.set_text_size(int(Settings.get_value("ui/font_size")))
 	_scroll.get_v_scroll_bar().changed.connect(_on_scroll_range_changed)
 	_scroll.get_v_scroll_bar().value_changed.connect(_on_scroll_value_changed)
-	pad.item_rect_changed.connect(_check_load_earlier)
+	pad.item_rect_changed.connect(_check_window)
 
 	# Status line: what the agent is doing (spinner, elapsed time, tokens), or model info when idle.
 	var status_box := VBoxContainer.new()
@@ -1160,7 +1162,10 @@ func _send(text: String = "", force_context: Array = []) -> void:
 	_clear_attachments()
 	var ctx := await _gather_context(wanted)
 	var textures: Array = images.map(func(i: Dictionary) -> Texture2D: return i.texture)
-	_messages.add_user(text if text != "" else ("" if not images.is_empty() else "(see attached context)"), ctx.labels, textures)
+	if _render_to >= 0:
+		_show_latest()  # the user had scrolled back far enough that the latest turns were dropped
+	var bubble := _messages.add_user(text if text != "" else ("" if not images.is_empty() else "(see attached context)"), ctx.labels, textures)
+	bubble.set_meta("history_index", agent.history.size())  # where agent.run() puts this message
 	_stick_to_bottom = true
 	var content: Array = []
 	for img in images:
@@ -1305,10 +1310,10 @@ func _on_text_delta(t: String) -> void:
 	_scroll_to_end()
 
 
-func _card(id: String, tool_name: String, source: String = "chat") -> MessageView.ToolCard:
+func _card(id: String, tool_name: String, source: String = "chat", view: MessageView = null) -> MessageView.ToolCard:
 	if _cards.has(id) and is_instance_valid(_cards[id]):
 		return _cards[id]
-	var card := _messages.add_tool_card(id, tool_name, source)
+	var card := (view if view != null else _messages).add_tool_card(id, tool_name, source)
 	_cards[id] = card
 	_scroll_to_end()
 	return card
@@ -1375,6 +1380,9 @@ func _on_finished(reason: String) -> void:
 	_set_running(false)
 	_save_chat()
 	_refresh_models()
+	# A long live session keeps at most MAX_TURNS drawn; older turns reload on scroll-up.
+	if _stick_to_bottom and _render_to < 0:
+		_trim_top()
 	_after_run_queue(reason)
 
 
@@ -1479,7 +1487,7 @@ func _unqueue(index: int) -> void:
 	_refresh_queue()
 
 
-func _show_run_summary(run: Dictionary) -> void:
+func _show_run_summary(run: Dictionary, view: MessageView = null) -> void:
 	var took := format_duration(float(run.get("seconds", 0.0)))
 	var reason := str(run.get("reason", "done"))
 	var text: String = {
@@ -1492,7 +1500,7 @@ func _show_run_summary(run: Dictionary) -> void:
 	var tokens := int(run.get("tokens", 0))
 	if tokens > 0:
 		text += "  ·  %s tokens" % _format_count(tokens)
-	_messages.add_run_summary(text, reason == "done")
+	(view if view != null else _messages).add_run_summary(text, reason == "done")
 
 
 ## 8 -> "8s", 83 -> "1m 23s", 3720 -> "1h 2m".
@@ -1540,27 +1548,51 @@ func _on_executor_finished(info: Dictionary, result: Dictionary) -> void:
 func _on_scroll_value_changed(_v: float) -> void:
 	var bar := _scroll.get_v_scroll_bar()
 	_stick_to_bottom = bar.value + bar.page >= bar.max_value - 24 * _scale
-	_check_load_earlier()
+	_check_window()
 
 
-## Scrolling moves the transcript's content; this also catches scrolls set from code (smooth
-## scrolling, the prompt rail), which the scrollbar's value signal can miss.
-func _check_load_earlier() -> void:
-	if _render_from > 0 and Time.get_ticks_msec() >= _lazy_armed_at and _scroll.scroll_vertical < LOAD_MORE_AT * _scale:
+## Loads more turns when the view nears either end of what is drawn. Also connected to the
+## transcript moving, which catches scrolls set from code (smooth scrolling, the prompt rail)
+## that the scrollbar's value signal can miss.
+func _check_window() -> void:
+	if _window_busy or Time.get_ticks_msec() < _lazy_armed_at:
+		return
+	var bar := _scroll.get_v_scroll_bar()
+	if _render_from > 0 and bar.value < LOAD_MORE_AT * _scale:
 		_load_earlier.call_deferred()
+	elif _render_to >= 0 and bar.value + bar.page > bar.max_value - LOAD_MORE_AT * _scale:
+		_load_later.call_deferred()
 
 
 # ---------------------------------------------------------------- lazy loading
+# Only a window of turns is drawn (a turn = a user message and everything up to the next one).
+# A reopened chat shows its last LAZY_TURNS turns; scrolling near the top draws earlier turns
+# above, near the bottom draws later ones below. At most MAX_TURNS stay drawn: the far end of
+# the window is dropped and drawn again when the user scrolls back. Long chats then open and
+# scroll like short ones (a 200-turn chat took about 3 s to draw whole and scrolled at
+# ~15 fps; windowed it opens in about 0.25 s and scrolls at full frame rate).
 
-## A reopened chat shows its last LAZY_TURNS turns; scrolling near the top loads earlier ones.
 const LAZY_TURNS := 12
-## Distance from the top (unscaled px) at which earlier messages load.
+## Turns added per step while scrolling. Moving drawn items into the chat makes Godot measure
+## their text again, so small steps keep each one short.
+const SCROLL_TURNS := 6
+const MAX_TURNS := 36
+## Milliseconds of drawing per frame for a batch loaded while scrolling.
+const RENDER_BUDGET_MS := 8
+## Distance from either end (unscaled px) at which more turns load.
 const LOAD_MORE_AT := 160.0
-## Index in agent.history of the first message on screen (0 = the whole chat is shown).
+## Index in agent.history of the first message drawn (0 = from the start).
 var _render_from := 0
-var _loading_earlier := false
+## Index in agent.history after the last message drawn, or -1 when drawing reaches the end of
+## the chat (the live end, where new messages appear).
+var _render_to := -1
+var _window_busy := false
 ## A reopened chat first lays out at the top before it scrolls to the end; loading waits until then.
 var _lazy_armed_at := 0
+var _earlier_note: Control = null
+## Bumped whenever the transcript is redrawn from scratch; a batch drawn for an older
+## transcript (the user sent a message or switched chats meanwhile) is thrown away.
+var _window_gen := 0
 
 
 ## Indices of the messages that start a turn (a user message with text), oldest first.
@@ -1579,28 +1611,165 @@ static func earlier_start(history: Array, before: int, turns: int) -> int:
 	return 0 if starts.size() <= turns else int(starts[starts.size() - turns])
 
 
-## Redraws the chat from an earlier turn and keeps the same message under the user's eyes.
-## Tool cards group with their neighbours as they are added, so the transcript is redrawn
-## rather than having older items inserted above. Skipped while a reply is streaming.
-func _load_earlier() -> void:
-	if _loading_earlier or _busy or agent.running:
-		return
-	_loading_earlier = true
-	var bar := _scroll.get_v_scroll_bar()
-	var height_before := bar.max_value
-	var value_before := bar.value
-	_smooth_scroll.stop()
-	_scroll.modulate.a = 0.0  # hide the one frame where the redraw is not yet scrolled into place
-	_render_from = earlier_start(agent.history, _render_from, LAZY_TURNS)
+## Where to stop drawing so `turns` more turns appear from message `from` on (-1 = the end).
+static func later_end(history: Array, from: int, turns: int) -> int:
+	var starts := turn_starts(history).filter(func(i: int) -> bool: return i >= from)
+	return -1 if starts.size() <= turns else int(starts[turns])
+
+
+## The drawn user bubbles: where each drawn turn begins (each knows its history index).
+func _turn_heads() -> Array:
+	return _messages.get_children().filter(func(c: Node) -> bool: return c.has_meta("history_index"))
+
+
+## Draws the last LAZY_TURNS turns (opening a chat, or jumping back to the live end).
+func _show_latest() -> void:
+	_window_gen += 1
 	_messages.clear_messages()
 	_cards.clear()
 	_bubble = null
+	_earlier_note = null
+	_render_to = -1
+	_render_from = earlier_start(agent.history, agent.history.size(), LAZY_TURNS)
 	_render_history(agent.history, _render_from)
+	_update_earlier_note()
+
+
+func _update_earlier_note() -> void:
+	if _render_from > 0 and _earlier_note == null:
+		_earlier_note = _messages.add_notice("Earlier messages load as you scroll up.")
+		_messages.move_child(_earlier_note, 0)
+	elif _render_from == 0 and _earlier_note != null:
+		_messages.remove_child(_earlier_note)
+		_earlier_note.queue_free()
+		_earlier_note = null
+
+
+## Draws history[from, to) (to = -1: to the end) in a separate, hidden view and returns its
+## items, so they can be put next to what is already drawn without redrawing it (tool cards
+## group with their neighbours as they are added, so a batch is drawn in order, by itself).
+## The work is spread over frames, RENDER_BUDGET_MS at a time, so scrolling never stalls.
+func _render_detached(from: int, to: int) -> Array:
+	# Staged off-screen at the transcript's width, so text is wrapped and measured here, a bit
+	# each frame, and not all at once when the batch is moved in.
+	var stage := Control.new()
+	stage.top_level = true
+	stage.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stage.position = Vector2(-100000, 0)
+	add_child(stage)
+	var temp := MessageView.new()
+	stage.add_child(temp)
+	temp.set_text_size(int(Settings.get_value("ui/font_size")))
+	temp.size = Vector2(_messages.size.x, 0)
+	var frame_start := Time.get_ticks_msec()
+	for idx in range(from, agent.history.size() if to < 0 else to):
+		_render_message(agent.history, idx, temp)
+		if Time.get_ticks_msec() - frame_start > RENDER_BUDGET_MS:
+			await get_tree().process_frame
+			frame_start = Time.get_ticks_msec()
+	await get_tree().process_frame  # the last items lay out too
+	var nodes := temp.get_children()
+	for n in nodes:
+		temp.remove_child(n)
+	stage.queue_free()
+	return nodes
+
+
+## Scrolled near the top: draws the previous LAZY_TURNS turns above, keeping the view still.
+func _load_earlier() -> void:
+	if _window_busy or _busy or agent.running or _render_from <= 0:
+		return
+	_window_busy = true
+	_smooth_scroll.stop()
+	var new_from := earlier_start(agent.history, _render_from, SCROLL_TURNS)
+	var gen := _window_gen
+	var batch: Array = await _render_detached(new_from, _render_from)
+	if gen != _window_gen or _busy or agent.running:
+		_discard(batch)
+		return
+	var bar := _scroll.get_v_scroll_bar()
+	var heads := _turn_heads()
+	var anchor: Control = heads[0] if not heads.is_empty() else null
+	var anchor_y := anchor.position.y if anchor != null else 0.0
+	var value_before := bar.value
+	var at := 1 if _earlier_note != null else 0
+	for n in batch:
+		_messages.add_child(n)
+		_messages.move_child(n, at)
+		at += 1
+	_render_from = new_from
+	_update_earlier_note()
+	_trim_bottom()
 	await get_tree().process_frame
 	await get_tree().process_frame
-	bar.value = value_before + (bar.max_value - height_before)
-	_scroll.modulate.a = 1.0
-	_loading_earlier = false
+	if anchor != null and is_instance_valid(anchor):
+		bar.value = value_before + (anchor.position.y - anchor_y)
+	_window_busy = false
+	_check_window.call_deferred()  # still at the edge (a scroll may have landed while busy)
+
+
+## Scrolled near the bottom of a window that stops before the end: draws the next turns.
+func _load_later() -> void:
+	if _window_busy or _busy or agent.running or _render_to < 0:
+		return
+	_window_busy = true
+	_smooth_scroll.stop()
+	var new_to := later_end(agent.history, _render_to, SCROLL_TURNS)
+	var gen := _window_gen
+	var batch: Array = await _render_detached(_render_to, new_to)
+	if gen != _window_gen or _busy or agent.running:
+		_discard(batch)
+		return
+	for n in batch:
+		_messages.add_child(n)
+	_render_to = new_to
+	await _trim_top()
+	_window_busy = false
+	_check_window.call_deferred()
+
+
+func _discard(batch: Array) -> void:
+	for n in batch:
+		(n as Node).queue_free()
+	_window_busy = false
+
+
+## Drops the last turns beyond MAX_TURNS (they are drawn again when scrolled back to).
+func _trim_bottom() -> void:
+	var heads := _turn_heads()
+	while heads.size() > MAX_TURNS:
+		var head: Control = heads.pop_back()
+		var idx := head.get_index()
+		for i in range(_messages.get_child_count() - 1, idx - 1, -1):
+			var c := _messages.get_child(i)
+			_messages.remove_child(c)
+			c.queue_free()
+		_render_to = int(head.get_meta("history_index"))
+
+
+## Drops the first turns beyond MAX_TURNS, keeping the view on the same messages.
+func _trim_top() -> void:
+	var heads := _turn_heads()
+	if heads.size() <= MAX_TURNS:
+		return
+	var keep: Control = heads[heads.size() - MAX_TURNS]
+	var bar := _scroll.get_v_scroll_bar()
+	# Items added below do not move the ones above, so `keep` is already where it was drawn.
+	var keep_y := keep.position.y
+	var value_before := bar.value
+	for c in _messages.get_children():
+		if c == keep:
+			break
+		if c == _earlier_note:
+			continue
+		_messages.remove_child(c)
+		c.queue_free()
+	_render_from = int(keep.get_meta("history_index"))
+	_update_earlier_note()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if is_instance_valid(keep):
+		bar.value = value_before - (keep_y - keep.position.y)
 
 
 func _on_scroll_range_changed() -> void:
@@ -1633,6 +1802,9 @@ func _new_chat() -> void:
 	_queue.clear()
 	_send_now = ""
 	_render_from = 0
+	_render_to = -1
+	_earlier_note = null
+	_window_gen += 1
 	_refresh_queue()
 	_chat_id = Time.get_datetime_string_from_system(false, false).replace(":", "-").replace("T", "_") + "_%d" % (randi() % 1000)
 	_chat_title = ""
@@ -1653,6 +1825,11 @@ func _save_chat_soon() -> void:
 
 
 func _flush_save() -> void:
+	# While the agent works, save at most every SAVE_INTERVAL_MS (a long chat with screenshots
+	# is megabytes of JSON); the run's end always saves.
+	var wait := SAVE_INTERVAL_MS - (Time.get_ticks_msec() - _last_save_ms)
+	if wait > 0 and agent != null and agent.running:
+		await get_tree().create_timer(wait / 1000.0).timeout
 	_save_pending = false
 	_save_chat()
 
@@ -1660,6 +1837,7 @@ func _flush_save() -> void:
 func _save_chat() -> void:
 	if agent == null or agent.history.is_empty() or _chat_id == "":
 		return
+	_last_save_ms = Time.get_ticks_msec()
 	DirAccess.make_dir_recursive_absolute(CHAT_DIR)
 	var p := Settings.provider()
 	var data := {
@@ -1795,9 +1973,8 @@ func _load_chat_file(path: String) -> bool:
 	var history: Array = data.history
 	var repaired := repair_history(history)
 	agent.reset(history, str(data.get("claude_code_session", "")))
-	_render_from = earlier_start(agent.history, agent.history.size(), LAZY_TURNS)
 	_lazy_armed_at = Time.get_ticks_msec() + 600
-	_render_history(agent.history, _render_from)
+	_show_latest()
 	if data.get("in_progress", false) or repaired:
 		_messages.add_action_notice("Godot closed while Dradron was working on this.", "Continue", _continue_run, true)
 	_update_placeholder()
@@ -1822,52 +1999,56 @@ static func repair_history(history: Array) -> bool:
 	return true
 
 
-func _render_history(history: Array, from: int = 0) -> void:
-	if from > 0:
-		_messages.add_notice("Earlier messages load as you scroll up.")
-	for idx in range(from, history.size()):
-		var m: Dictionary = history[idx]
-		var content: Array = m.get("content", [])
-		if m.get("role") == "user":
-			var labels: Array = []
-			var texts := PackedStringArray()
-			var textures: Array = []
-			for b in content:
-				match b.get("type", ""):
-					"image":
-						var tex := _texture_from_base64(str(b.get("data", "")))
-						if tex != null:
-							textures.append(tex)
-					"text":
-						if b.has("_context"):
-							labels.append_array(b._context)
-						else:
-							texts.append(str(b.text))
-					"tool_result":
-						var id := str(b.tool_use_id)
-						if _cards.has(id):
-							var res := {"ok": not b.get("is_error", false), "result": b.get("content", ""), "error": b.get("content", "")}
-							if b.has("images"):
-								res["images"] = b.images
-							_cards[id].set_result(res)
-			if not texts.is_empty() or not textures.is_empty():
-				_messages.add_user("\n\n".join(texts), labels, textures)
-		else:
-			var bubble: MessageView.AssistantBubble = null
-			for b in content:
-				match b.get("type", ""):
-					"text":
-						if bubble == null:
-							bubble = _messages.add_assistant()
-							bubble.set_model(pretty_model(str(m.get("model", ""))))
-						bubble.append(str(b.text))
-					"tool_use":
-						var card := _card(str(b.id), str(b.name))
-						card.set_arguments(b.get("input", {}))
-			if bubble != null:
-				bubble.finish()
-		if typeof(m.get("_run")) == TYPE_DICTIONARY:
-			_show_run_summary(m._run)
+## Draws history[from, to) (to = -1: to the end) into the transcript.
+func _render_history(history: Array, from: int = 0, to: int = -1) -> void:
+	for idx in range(from, history.size() if to < 0 else to):
+		_render_message(history, idx, _messages)
+
+
+## Draws one saved message into view `v`. Each user bubble keeps its history index.
+func _render_message(history: Array, idx: int, v: MessageView) -> void:
+	var m: Dictionary = history[idx]
+	var content: Array = m.get("content", [])
+	if m.get("role") == "user":
+		var labels: Array = []
+		var texts := PackedStringArray()
+		var textures: Array = []
+		for b in content:
+			match b.get("type", ""):
+				"image":
+					var tex := _texture_from_base64(str(b.get("data", "")))
+					if tex != null:
+						textures.append(tex)
+				"text":
+					if b.has("_context"):
+						labels.append_array(b._context)
+					else:
+						texts.append(str(b.text))
+				"tool_result":
+					var id := str(b.tool_use_id)
+					if _cards.has(id):
+						var res := {"ok": not b.get("is_error", false), "result": b.get("content", ""), "error": b.get("content", "")}
+						if b.has("images"):
+							res["images"] = b.images
+						_cards[id].set_result(res)
+		if not texts.is_empty() or not textures.is_empty():
+			v.add_user("\n\n".join(texts), labels, textures).set_meta("history_index", idx)
+	else:
+		var bubble: MessageView.AssistantBubble = null
+		for b in content:
+			match b.get("type", ""):
+				"text":
+					if bubble == null:
+						bubble = v.add_assistant()
+						bubble.set_model(pretty_model(str(m.get("model", ""))))
+					bubble.append(str(b.text))
+				"tool_use":
+					var card := _card(str(b.id), str(b.name), "chat", v)
+					card.set_arguments(b.get("input", {}))
+		if bubble != null:
+			bubble.finish()
+	if typeof(m.get("_run")) == TYPE_DICTIONARY:
+		_show_run_summary(m._run, v)
 
 
 # ---------------------------------------------------------------- Claude subscription mode

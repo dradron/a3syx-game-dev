@@ -211,10 +211,11 @@ func set_working_text(text: String, meta: String = "") -> void:
 		_working.set_meta_text(meta)
 
 
-func add_user(text: String, attachments: Array = [], images: Array = []) -> void:
+func add_user(text: String, attachments: Array = [], images: Array = []) -> UserBubble:
 	var b := UserBubble.new()
 	b.setup(text, attachments, _scale, images)
 	_append(b)
+	return b
 
 
 ## Returns an object with append(text) / set_model() / finish() for a streaming reply.
@@ -225,11 +226,12 @@ func add_assistant() -> AssistantBubble:
 	return b
 
 
-func add_notice(text: String, is_error: bool = false) -> void:
+func add_notice(text: String, is_error: bool = false) -> Control:
 	var label := Widgets.rich(("[color=#ff8a8a]%s[/color]" if is_error else "[color=#9aa3b2]%s[/color]") % escape_bbcode(text), _scale)
 	label.add_theme_font_size_override("normal_font_size", int(12 * _scale))
 	label.set_meta("tl_color", TL_STATUS.failed if is_error else TL_DIM)
 	_append(label)
+	return label
 
 
 ## A notice with a button, e.g. "Godot closed while working… [Continue]". The button removes

@@ -48,6 +48,7 @@ func run(p: EditorPlugin) -> void:
 	await _test_dock_queue()
 	await _test_stop_kills_commands()
 	await _test_lazy_history()
+	await _test_history_window()
 	await _test_continue_and_update_guard()
 	await _test_long_message_collapse()
 	await _test_fix_errors_flow()
@@ -730,7 +731,7 @@ func _test_lazy_history() -> void:
 	check(dock.agent.history.size() == 60, "the whole chat is still in the conversation")
 	await plugin.get_tree().create_timer(0.8).timeout
 	var loads := 0
-	while dock._render_from > 0 and loads < 5:
+	while dock._render_from > 0 and loads < 8:
 		var before := _user_bubbles(dock)
 		dock._scroll.scroll_vertical = 0
 		var until := Time.get_ticks_msec() + 3000
@@ -740,8 +741,56 @@ func _test_lazy_history() -> void:
 			await plugin.get_tree().process_frame
 		loads += 1
 		if loads == 1:
-			check(_user_bubbles(dock) == 24, "scrolling to the top loads 12 more turns", _user_bubbles(dock))
+			check(_user_bubbles(dock) == 18, "scrolling to the top loads 6 more turns", _user_bubbles(dock))
 			check(dock._scroll.scroll_vertical > 300, "the view stays on the same messages (no jump to the top)", dock._scroll.scroll_vertical)
 	check(_user_bubbles(dock) == 30 and dock._render_from == 0, "keeps loading until the whole chat is shown", _user_bubbles(dock))
+	DirAccess.remove_absolute(path)
+	dock._new_chat()
+
+
+func _test_history_window() -> void:
+	print("\n-- dock: at most 36 turns stay drawn while scrolling a long chat")
+	var dock: Control = plugin.dock
+	var history: Array = []
+	for i in 100:
+		history.append({"role": "user", "content": [{"type": "text", "text": "question %d" % i}]})
+		history.append({"role": "assistant", "provider": "anthropic", "content": [{"type": "text", "text": "answer %d\n\n%s" % [i, "A line of explanation.\n".repeat(6)]}]})
+	var path := "user://dradron/chats/window_test.json"
+	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_string(JSON.stringify({"id": "window_test", "title": "Window", "history": history}))
+	f.close()
+	dock._load_chat_file(path)
+	await plugin.get_tree().create_timer(0.8).timeout
+	var most := _user_bubbles(dock)
+	var steps := 0
+	while dock._render_from > 0 and steps < 20:
+		var from_before: int = dock._render_from
+		dock._scroll.scroll_vertical = 0
+		var until := Time.get_ticks_msec() + 3000
+		while dock._render_from == from_before and Time.get_ticks_msec() < until:
+			await plugin.get_tree().process_frame
+		for i in 4:
+			await plugin.get_tree().process_frame
+		most = maxi(most, _user_bubbles(dock))
+		steps += 1
+	check(dock._render_from == 0 and dock._render_to >= 0, "scrolling up reaches the first message and drops the latest turns", [dock._render_from, dock._render_to])
+	check(most <= 36, "never more than 36 turns drawn on the way up", most)
+	var first: Control = dock._messages.get_children().filter(func(c: Node) -> bool: return c.has_meta("history_index"))[0]
+	check(str(first.get("_plain")) == "question 0", "the very first question is on screen", first.get("_plain"))
+	steps = 0
+	while dock._render_to >= 0 and steps < 20:
+		var to_before: int = dock._render_to
+		dock._scroll.scroll_vertical = int(dock._scroll.get_v_scroll_bar().max_value)
+		var until2 := Time.get_ticks_msec() + 3000
+		while dock._render_to == to_before and Time.get_ticks_msec() < until2:
+			await plugin.get_tree().process_frame
+		for i in 6:
+			await plugin.get_tree().process_frame
+		most = maxi(most, _user_bubbles(dock))
+		steps += 1
+	var heads: Array = dock._messages.get_children().filter(func(c: Node) -> bool: return c.has_meta("history_index"))
+	check(dock._render_to == -1 and str(heads[-1].get("_plain")) == "question 99", "scrolling back down returns to the latest message", [dock._render_to, heads[-1].get("_plain")])
+	check(most <= 36, "never more than 36 turns drawn on the way down", most)
 	DirAccess.remove_absolute(path)
 	dock._new_chat()
