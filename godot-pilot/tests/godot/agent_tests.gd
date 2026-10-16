@@ -49,6 +49,7 @@ func run(p: EditorPlugin) -> void:
 	await _test_stop_kills_commands()
 	await _test_lazy_history()
 	await _test_history_window()
+	await _test_voice_plumbing()
 	await _test_continue_and_update_guard()
 	await _test_long_message_collapse()
 	await _test_fix_errors_flow()
@@ -338,7 +339,7 @@ func _test_dock_flow() -> void:
 	check(card != null, "approval card shown for a write tool")
 	check(dock._send_btn.running and dock._send_btn.tooltip_text == "Stop", "send button turns into Stop while the agent works")
 	if OS.get_name() == "Windows":
-		check(dock._mic_btn != null and dock._mic_btn.tooltip_text.contains("Win+H"), "mic button for Windows voice typing")
+		check(dock._mic_btn != null and dock._mic_btn.tooltip_text.begins_with("Speak"), "mic button for voice input")
 	if card != null:
 		check(card.header.text.contains("Sprite2D") and card.header.tooltip_text.contains("add_node"), "card says what it does in plain words", card.header.text)
 		card.resolve("approve")
@@ -794,3 +795,52 @@ func _test_history_window() -> void:
 	check(most <= 36, "never more than 36 turns drawn on the way down", most)
 	DirAccess.remove_absolute(path)
 	dock._new_chat()
+
+
+func _http(method: int, path: String, body: String = "") -> Dictionary:
+	var client := HTTPClient.new()
+	client.connect_to_host("127.0.0.1", int(plugin.mcp_http.get_url().get_slice(":", 2).get_slice("/", 0)))
+	var until := Time.get_ticks_msec() + 3000
+	while client.get_status() in [HTTPClient.STATUS_CONNECTING, HTTPClient.STATUS_RESOLVING] and Time.get_ticks_msec() < until:
+		client.poll()
+		await plugin.get_tree().process_frame
+	client.request(method, path, ["Content-Type: application/json"], body)
+	while client.get_status() == HTTPClient.STATUS_REQUESTING and Time.get_ticks_msec() < until:
+		client.poll()
+		await plugin.get_tree().process_frame
+	var text := PackedByteArray()
+	while client.get_status() == HTTPClient.STATUS_BODY and Time.get_ticks_msec() < until:
+		client.poll()
+		text.append_array(client.read_response_body_chunk())
+		await plugin.get_tree().process_frame
+	return {"code": client.get_response_code(), "body": text.get_string_from_utf8()}
+
+
+func _test_voice_plumbing() -> void:
+	print("\n-- voice input: page, events and live text")
+	var server: Node = plugin.mcp_http
+	var dock: Control = plugin.dock
+	server.voice_key = ""
+	var closed: Dictionary = await _http(HTTPClient.METHOD_GET, "/voice?key=anything")
+	check(closed.code == 403, "no voice page without an active session", closed.code)
+	server.voice_key = "k123"
+	var wrong: Dictionary = await _http(HTTPClient.METHOD_GET, "/voice?key=nope")
+	check(wrong.code == 403, "a wrong session key is refused", wrong.code)
+	var page: Dictionary = await _http(HTTPClient.METHOD_GET, "/voice?key=k123")
+	check(page.code == 200 and str(page.body).contains("const KEY = \"k123\"") and str(page.body).contains("SpeechRecognition"), "the voice page is served with its session key", page.code)
+	var got := {"ev": {}}
+	var on_ev := func(ev: Dictionary) -> void: got.ev = ev
+	server.voice_event.connect(on_ev)
+	var posted: Dictionary = await _http(HTTPClient.METHOD_POST, "/voice/event?key=k123", JSON.stringify({"type": "text", "final": "make the player", "interim": "jump"}))
+	check(posted.code == 200 and str(got.ev.get("final", "")) == "make the player", "recognised text reaches the editor", got.ev)
+	server.voice_event.disconnect(on_ev)
+	server.voice_stop = true
+	var poll: Dictionary = await _http(HTTPClient.METHOD_GET, "/voice/poll?key=k123")
+	check(str(poll.body).contains("\"stop\":true"), "the page is told to stop", poll.body)
+	server.voice_key = ""
+	server.voice_stop = false
+	dock._prompt.text = "Please"
+	dock._voice_base = "Please"
+	dock._on_voice_text("make the player", "jump higher")
+	check(dock._prompt.text == "Please make the player jump higher", "speech is added to what was already typed, live", dock._prompt.text)
+	dock._prompt.text = ""

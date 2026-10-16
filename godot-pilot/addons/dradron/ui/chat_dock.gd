@@ -13,6 +13,7 @@ const Icons = preload("icons.gd")
 const Fonts = preload("fonts.gd")
 const PromptRail = preload("prompt_rail.gd")
 const SmoothScroll = preload("smooth_scroll.gd")
+const VoiceInput = preload("voice_input.gd")
 const ToolGroup = preload("../tools/tool_group.gd")
 const HistoryPanel = preload("history_panel.gd")
 
@@ -397,11 +398,11 @@ func _build_ui() -> void:
 	_usage_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	bar.add_child(_usage_label)
 	# Voice input through Windows voice typing (Win+H): speech lands in the input box.
-	if OS.get_name() == "Windows":
+	if OS.get_name() == "Windows" or VoiceInput.find_browser() != "":
 		_mic_btn = IconButton.new("mic")
 		_mic_btn.custom_minimum_size = Vector2(24, 24) * _scale
-		_mic_btn.tooltip_text = "Voice typing: speak and your words appear in the box (Windows voice typing, Win+H)"
-		_mic_btn.pressed.connect(_start_voice_typing)
+		_mic_btn.tooltip_text = "Speak: your words appear in the box"
+		_mic_btn.pressed.connect(_on_mic_pressed)
 		bar.add_child(_mic_btn)
 	_auto_approve = Button.new()
 	_auto_approve.text = "Auto"
@@ -434,6 +435,8 @@ func _build_ui() -> void:
 	push.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bar.add_child(push)
 	bar.move_child(push, _auto_approve.get_index() + 1)
+	_bar = bar
+	_build_voice_row(col)
 	_prompt.text_changed.connect(_update_send_button)
 	_stop_btn = _send_btn  # one button: send when idle, stop while running
 	_update_send_button()
@@ -489,6 +492,112 @@ func _start_voice_typing() -> void:
 		f.store_string(VOICE_TYPING_PS1)
 		f.close()
 	OS.create_process("powershell.exe", PackedStringArray(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", path.replace("/", "\\")]), false)
+
+
+# ---------------------------------------------------------------- voice input
+
+var _bar: HBoxContainer
+var _voice: Node = null
+var _voice_row: HBoxContainer
+var _voice_wave: VoiceWave
+var _voice_time: Label
+var _voice_base := ""
+var _voice_started := 0
+var _voice_send_after := false
+
+
+## The row shown instead of the toolbar while recording: waveform, timer, stop, send.
+func _build_voice_row(col: VBoxContainer) -> void:
+	_voice = VoiceInput.new()
+	add_child(_voice)
+	_voice.transcript.connect(_on_voice_text)
+	_voice.level.connect(_on_voice_level)
+	_voice.finished.connect(_on_voice_finished)
+	_voice_row = HBoxContainer.new()
+	_voice_row.visible = false
+	_voice_row.add_theme_constant_override("separation", int(8 * _scale))
+	col.add_child(_voice_row)
+	_voice_wave = VoiceWave.new()
+	_voice_wave.s = _scale
+	_voice_wave.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_voice_wave.custom_minimum_size.y = 24 * _scale
+	_voice_row.add_child(_voice_wave)
+	_voice_time = Label.new()
+	_voice_time.text = "0:00"
+	_voice_time.add_theme_font_size_override("font_size", int(12 * _scale))
+	_voice_time.add_theme_color_override("font_color", Color(1, 1, 1, 0.7))
+	_voice_row.add_child(_voice_time)
+	var stop := IconButton.new("stop")
+	stop.custom_minimum_size = Vector2(28, 28) * _scale
+	stop.tooltip_text = "Stop recording (the text stays in the box)"
+	stop.pressed.connect(func() -> void: _voice.stop())
+	_voice_row.add_child(stop)
+	var send := SendButton.new()
+	send.custom_minimum_size = Vector2(28, 28) * _scale
+	send.ready_to_send = true
+	send.focus_mode = Control.FOCUS_NONE
+	send.tooltip_text = "Stop recording and send"
+	send.pressed.connect(_on_voice_send_pressed)
+	_voice_row.add_child(send)
+
+
+func _on_voice_send_pressed() -> void:
+	_voice_send_after = true
+	_voice.stop()
+
+
+func _on_mic_pressed() -> void:
+	if _voice.active:
+		_voice.stop()
+		return
+	var err: String = _voice.start(plugin.get("mcp_http"))
+	if err == "no-browser":
+		if OS.get_name() == "Windows":
+			_start_voice_typing()  # no Edge or Chrome: Windows voice typing
+		else:
+			_messages.add_notice("Voice input needs Microsoft Edge or Google Chrome.", true)
+		return
+	if err != "":
+		_messages.add_notice(err, true)
+		_scroll_to_end()
+		return
+	_voice_base = _prompt.text.strip_edges()
+	_voice_started = Time.get_ticks_msec()
+	_voice_send_after = false
+	_voice_wave.reset()
+	_voice_time.text = "0:00"
+	_bar.visible = false
+	_voice_row.visible = true
+
+
+func _on_voice_text(final_text: String, interim: String) -> void:
+	var parts := PackedStringArray()
+	for p in [_voice_base, final_text, interim]:
+		if str(p).strip_edges() != "":
+			parts.append(str(p).strip_edges())
+	_prompt.text = " ".join(parts)
+	_prompt.set_caret_line(_prompt.get_line_count() - 1)
+	_prompt.set_caret_column(_prompt.get_line(_prompt.get_line_count() - 1).length())
+	_update_send_button()
+
+
+func _on_voice_level(v: float) -> void:
+	_voice_wave.push(v)
+	var secs := (Time.get_ticks_msec() - _voice_started) / 1000
+	_voice_time.text = "%d:%02d" % [secs / 60, secs % 60]
+
+
+func _on_voice_finished(final_text: String, error: String) -> void:
+	_voice_row.visible = false
+	_bar.visible = true
+	_on_voice_text(final_text, "")
+	if error != "":
+		_messages.add_notice(error, true)
+		_scroll_to_end()
+	elif _voice_send_after and _prompt.text.strip_edges() != "":
+		_send()
+	_voice_send_after = false
+	_prompt.grab_focus()
 
 
 ## Default input height (unscaled px); the user can drag the grip to change it.
@@ -948,6 +1057,36 @@ class PlusButton:
 
 ## Round send button drawn by hand so it stays a perfect circle at any editor scale:
 ## an up arrow to send (accent-filled when there is text), a square to stop while running.
+## Microphone level while recording: a row of short rounded dashes that grow with the voice,
+## newest on the right.
+class VoiceWave:
+	extends Control
+	const DASHES := 64
+	var levels: Array[float] = []
+	var s := 1.0
+
+	func reset() -> void:
+		levels.clear()
+		queue_redraw()
+
+	func push(v: float) -> void:
+		levels.append(clampf(v * 9.0, 0.0, 1.0))
+		while levels.size() > DASHES:
+			levels.pop_front()
+		queue_redraw()
+
+	func _draw() -> void:
+		var step := size.x / DASHES
+		var w := maxf(1.0, step * 0.55)
+		var mid := size.y * 0.5
+		for i in DASHES:
+			var li := i - (DASHES - levels.size())
+			var v: float = levels[li] if li >= 0 else 0.0
+			var h := maxf(2.0 * s, v * size.y * 0.9)
+			var x := roundf(i * step)
+			draw_rect(Rect2(x, roundf(mid - h * 0.5), w, roundf(h)), Color(1, 1, 1, 0.55 if v > 0.02 else 0.3))
+
+
 class SendButton:
 	extends Button
 	var accent := Color(0.45, 0.65, 1.0)

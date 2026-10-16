@@ -39,6 +39,8 @@ const DEFAULTS := {
 	"web_access": true,
 	"max_iterations": 25,
 	"tool_result_limit_kb": 20,
+	## Speech recognition language for voice input, e.g. "en-US" or "fil-PH"; "" = the browser's.
+	"ui/voice_language": "",
 	"bridge/enabled": true,
 	"bridge/port": 6550,
 	"bridge/http_port": 6551,

@@ -1,0 +1,89 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Dradron voice</title>
+<style>
+  body { margin: 16px; font: 13px system-ui, sans-serif; background: #1f2126; color: #c9ced8; }
+</style>
+</head>
+<body>
+<div id="status">Starting the microphone…</div>
+<script>
+// Dradron's voice input. The Godot editor opens this page in a private, hidden browser window
+// (see voice_input.gd): the browser's speech recognition turns speech into text, which is
+// posted back to the editor together with the microphone level for the waveform. The editor
+// asks it to stop through /voice/poll.
+const KEY = "__KEY__";
+const LANG = "__LANG__";
+const post = (event) => fetch("/voice/event?key=" + KEY, {
+  method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(event),
+}).catch(() => {});
+const say = (t) => { document.getElementById("status").textContent = t; };
+
+const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (!Recognition) {
+  say("This browser has no speech recognition.");
+  post({ type: "error", text: "This browser has no speech recognition; Dradron needs Microsoft Edge or Google Chrome." });
+} else {
+  let finalText = "";
+  let stopping = false;
+  const rec = new Recognition();
+  rec.continuous = true;
+  rec.interimResults = true;
+  if (LANG) rec.lang = LANG;
+  rec.onstart = () => { say("Listening…"); post({ type: "started" }); };
+  rec.onresult = (e) => {
+    let interim = "";
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const r = e.results[i];
+      if (r.isFinal) finalText += (finalText && !finalText.endsWith(" ") ? " " : "") + r[0].transcript.trim();
+      else interim += r[0].transcript;
+    }
+    post({ type: "text", final: finalText, interim: interim.trim() });
+  };
+  rec.onerror = (e) => {
+    if (e.error === "no-speech" || e.error === "aborted") return;
+    const why = {
+      "not-allowed": "The browser was not allowed to use the microphone.",
+      "audio-capture": "No microphone was found.",
+      "network": "Speech recognition needs an internet connection.",
+    }[e.error] || ("Speech recognition stopped: " + e.error);
+    post({ type: "error", text: why });
+  };
+  // Recognition ends by itself after a pause; keep listening until the editor says stop.
+  rec.onend = () => {
+    if (!stopping) { try { rec.start(); } catch (_) {} }
+    else post({ type: "ended", final: finalText });
+  };
+  rec.start();
+
+  // Microphone level, for the waveform in the editor.
+  navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
+    const ctx = new AudioContext();
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 512;
+    ctx.createMediaStreamSource(stream).connect(analyser);
+    const buf = new Float32Array(analyser.fftSize);
+    setInterval(() => {
+      analyser.getFloatTimeDomainData(buf);
+      let sum = 0;
+      for (const v of buf) sum += v * v;
+      post({ type: "level", level: Math.sqrt(sum / buf.length) });
+    }, 100);
+  }).catch(() => {});
+
+  setInterval(async () => {
+    try {
+      const state = await (await fetch("/voice/poll?key=" + KEY)).json();
+      if (state.stop && !stopping) {
+        stopping = true;
+        rec.stop();
+        setTimeout(() => post({ type: "ended", final: finalText }), 1500);
+      }
+    } catch (_) {}
+  }, 250);
+}
+</script>
+</body>
+</html>

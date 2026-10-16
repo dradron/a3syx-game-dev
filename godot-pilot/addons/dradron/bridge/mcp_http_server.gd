@@ -140,6 +140,7 @@ static func _parse_request(buf: PackedByteArray) -> Dictionary:
 	return {
 		"method": first[0],
 		"path": first[1].get_slice("?", 0),
+		"query": first[1].get_slice("?", 1) if first[1].contains("?") else "",
 		"headers": headers,
 		"body": buf.slice(body_start, body_start + length).get_string_from_utf8(),
 	}
@@ -150,6 +151,9 @@ func _handle(c: Dictionary, req: Dictionary) -> void:
 	var origin := str(headers.get("origin", ""))
 	if origin != "" and not (origin.begins_with("http://127.0.0.1") or origin.begins_with("http://localhost") or origin.begins_with("http://[::1]")):
 		_respond(c, 403, "Forbidden", "text/plain", "origin not allowed")
+		return
+	if req.path.begins_with("/voice"):
+		_handle_voice(c, req)
 		return
 	if req.path != "/mcp":
 		_respond(c, 404, "Not Found", "text/plain", "use /mcp")
@@ -254,6 +258,41 @@ static func to_mcp_result(r: Dictionary) -> Dictionary:
 	for img in r.get("images", []):
 		content.append({"type": "image", "data": img.data, "mimeType": img.get("mime_type", "image/png")})
 	return {"content": content, "isError": not r.get("ok", false)}
+
+
+# ---------------------------------------------------------------- voice input
+# voice_input.gd opens /voice?key=... in a private browser window. The page posts recognised
+# text and microphone levels to /voice/event and asks /voice/poll whether to stop. The key is
+# random per session; without an active session every /voice request is refused.
+
+signal voice_event(event: Dictionary)
+var voice_key := ""
+var voice_stop := false
+var voice_lang := ""
+const VOICE_PAGE := "res://addons/dradron/ui/voice.html"
+
+
+func _handle_voice(c: Dictionary, req: Dictionary) -> void:
+	var key := ""
+	for pair in str(req.get("query", "")).split("&"):
+		if pair.begins_with("key="):
+			key = pair.substr(4)
+	if voice_key == "" or key != voice_key:
+		_respond(c, 403, "Forbidden", "text/plain", "no voice session")
+		return
+	match req.path:
+		"/voice":
+			var page := FileAccess.get_file_as_string(VOICE_PAGE).replace("__KEY__", voice_key).replace("__LANG__", voice_lang.c_escape())
+			_respond(c, 200, "OK", "text/html; charset=utf-8", page)
+		"/voice/poll":
+			_respond(c, 200, "OK", "application/json", JsonConvert.stringify({"stop": voice_stop}))
+		"/voice/event":
+			var ev: Variant = JSON.parse_string(str(req.body))
+			if typeof(ev) == TYPE_DICTIONARY:
+				voice_event.emit(ev)
+			_respond(c, 200, "OK", "application/json", "{}")
+		_:
+			_respond(c, 404, "Not Found", "text/plain", "")
 
 
 static func truncate(text: String, limit_bytes: int) -> String:
