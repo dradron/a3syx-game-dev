@@ -2,8 +2,9 @@ extends Node
 ## Autoload added by GodotPilot while the plugin is enabled. It does nothing unless the game
 ## was started from the editor with the debugger attached; then it answers requests sent by
 ## the editor (see debugger_plugin.gd): screenshots, simulated input for playtesting, the
-## live scene tree, reading/writing properties, calling methods and performance sampling.
-## It is inert in exported games.
+## live scene tree, reading/writing properties, calling methods and performance sampling,
+## evaluating expressions, waiting for conditions, time scale and pause, searching the live
+## tree and watching values over time. It is inert in exported games.
 
 const CAPTURE := "godot_pilot"
 const MAX_TREE_NODES := 400
@@ -70,6 +71,18 @@ func _handle(id: int, method: String, args_json: String) -> void:
 			result = await _call(args)
 		"perf":
 			result = await _perf(args)
+		"eval":
+			result = _eval(args)
+		"wait_for":
+			result = await _wait_for(args)
+		"time_scale":
+			result = _time_scale(args)
+		"pause":
+			result = _pause(args)
+		"find":
+			result = _find(args)
+		"watch":
+			result = await _watch(args)
 		_:
 			result = {"ok": false, "error": "unknown request " + method}
 	_reply(id, result)
@@ -248,6 +261,143 @@ func _perf(args: Dictionary) -> Dictionary:
 		"draw_calls": Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
 		"static_memory_mb": snappedf(Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0, 0.1),
 	}
+
+
+# ---------------------------------------------------------------- expressions, time, search
+
+## Parses and runs a Godot Expression with `base` as `self`. Returns { ok, value } or { ok:false, error }.
+static func _evaluate(text: String, base: Node) -> Dictionary:
+	var e := Expression.new()
+	if e.parse(text) != OK:
+		return {"ok": false, "error": "Parse error: " + e.get_error_text()}
+	var v: Variant = e.execute([], base, false)
+	if e.has_execute_failed():
+		return {"ok": false, "error": "Evaluation failed: " + e.get_error_text()}
+	return {"ok": true, "value": v}
+
+
+func _eval(args: Dictionary) -> Dictionary:
+	var n := _node(str(args.get("path", "")))
+	if n == null:
+		return {"ok": false, "error": "Node not found: " + str(args.get("path", ""))}
+	var r := _evaluate(str(args.get("expression", "")), n)
+	if not r.ok:
+		return r
+	return {"ok": true, "value": _jsonish(r.value), "type": type_string(typeof(r.value))}
+
+
+## Re-evaluates an expression every frame (real time, unaffected by time_scale or pause)
+## until it is truthy or the timeout passes.
+func _wait_for(args: Dictionary) -> Dictionary:
+	var n := _node(str(args.get("path", "")))
+	if n == null:
+		return {"ok": false, "error": "Node not found: " + str(args.get("path", ""))}
+	var text := str(args.get("expression", ""))
+	var timeout := clampf(float(args.get("timeout", 10.0)), 0.1, 120.0)
+	var start := Time.get_ticks_msec()
+	var checks := 0
+	var last: Variant = null
+	while true:
+		if not is_instance_valid(n):
+			return {"ok": false, "error": "The node was freed while waiting"}
+		var r := _evaluate(text, n)
+		if not r.ok:
+			return r
+		checks += 1
+		last = r.value
+		var elapsed := (Time.get_ticks_msec() - start) / 1000.0
+		if last:
+			return {"ok": true, "elapsed_seconds": snappedf(elapsed, 0.001), "checks": checks, "value": _jsonish(last)}
+		if elapsed >= timeout:
+			return {"ok": false, "error": "Timed out after %.1f s; the expression was still %s" % [timeout, JSON.stringify(_jsonish(last))]}
+		await get_tree().process_frame
+	return {}
+
+
+func _time_scale(args: Dictionary) -> Dictionary:
+	var previous := Engine.time_scale
+	Engine.time_scale = float(args.get("scale", 1.0))
+	return {"ok": true, "time_scale": Engine.time_scale, "previous": previous}
+
+
+func _pause(args: Dictionary) -> Dictionary:
+	var previous := get_tree().paused
+	get_tree().paused = bool(args.get("paused", true))
+	return {"ok": true, "paused": get_tree().paused, "previous": previous}
+
+
+## Live-tree search by name pattern (wildcards, case-insensitive), class or script class, and group.
+func _find(args: Dictionary) -> Dictionary:
+	var start := _node(str(args.get("path", "")))
+	if start == null:
+		return {"ok": false, "error": "Node not found: " + str(args.get("path", ""))}
+	var pattern := str(args.get("name", "")).to_lower()
+	var type := str(args.get("type", ""))
+	var group := str(args.get("group", ""))
+	var limit := clampi(int(args.get("limit", 200)), 1, 1000)
+	var out: Array = []
+	var stack: Array[Node] = [start]
+	var truncated := false
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		var matches := (pattern == "" or str(n.name).to_lower().matchn(pattern)) \
+				and (type == "" or _is_type(n, type)) \
+				and (group == "" or n.is_in_group(group))
+		if matches:
+			if out.size() >= limit:
+				truncated = true
+				break
+			out.append({"path": _path_of(n), "type": n.get_class()})
+		var kids := n.get_children()
+		kids.reverse()
+		for c in kids:
+			stack.append(c)
+	return {"ok": true, "nodes": out, "count": out.size(), "truncated": truncated}
+
+
+static func _is_type(n: Node, type: String) -> bool:
+	if n.is_class(type):
+		return true
+	var s: Script = n.get_script()
+	while s != null:
+		if s.get_global_name() == type:
+			return true
+		s = s.get_base_script()
+	return false
+
+
+## Path relative to the current scene when inside it ("." for its root), else absolute.
+func _path_of(n: Node) -> String:
+	var scene := get_tree().current_scene
+	if scene != null and (n == scene or scene.is_ancestor_of(n)):
+		return str(scene.get_path_to(n))
+	return str(n.get_path())
+
+
+## Samples properties at even real-time intervals and returns one value list per property.
+func _watch(args: Dictionary) -> Dictionary:
+	var n := _node(str(args.get("path", "")))
+	if n == null:
+		return {"ok": false, "error": "Node not found: " + str(args.get("path", ""))}
+	var props: Array = args.get("properties", [])
+	var seconds := clampf(float(args.get("seconds", 2.0)), 0.1, 30.0)
+	var samples := clampi(int(args.get("samples", 10)), 2, 60)
+	var interval := seconds / float(samples - 1)
+	var times: Array = []
+	var values := {}
+	for p in props:
+		values[str(p)] = []
+	var start := Time.get_ticks_msec()
+	for i in samples:
+		var due := start + int(i * interval * 1000.0)
+		while Time.get_ticks_msec() < due:
+			await get_tree().process_frame
+		if not is_instance_valid(n):
+			return {"ok": false, "error": "The node was freed while watching", "times": times, "values": values}
+		times.append(snappedf((Time.get_ticks_msec() - start) / 1000.0, 0.001))
+		for p in props:
+			values[str(p)].append(_jsonish(n.get_indexed(NodePath(str(p)))))
+	return {"ok": true, "times": times, "values": values}
 
 
 # ---------------------------------------------------------------- values

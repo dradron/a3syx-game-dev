@@ -42,6 +42,8 @@ const TOOL_GROUPS := [
 	preload("tools/project_health_tools.gd"),
 	preload("tools/export_preset_tools.gd"),
 	preload("tools/csharp_tools.gd"),
+	preload("tools/debugger_tools.gd"),
+	preload("tools/runtime_extra_tools.gd"),
 	preload("tools/meta_tools.gd"),
 ]
 
