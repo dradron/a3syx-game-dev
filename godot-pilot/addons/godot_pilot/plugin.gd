@@ -10,8 +10,6 @@ const MCPHttpServer = preload("bridge/mcp_http_server.gd")
 const DebuggerPlugin = preload("runtime/debugger_plugin.gd")
 const ChatDockScene = preload("ui/chat_dock.tscn")
 const Icons = preload("ui/icons.gd")
-## Widest the chat column gets in the main-screen tab (pixels at 100% editor scale).
-const MAIN_MAX_WIDTH := 860.0
 
 const TOOL_GROUPS := [
 	preload("tools/project_tools.gd"),
@@ -168,18 +166,10 @@ func _build_holders() -> void:
 	_main_holder.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_main_holder.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_main_holder.visible = false
-	_main_holder.add_theme_constant_override("margin_top", int(8 * s))
-	_main_holder.add_theme_constant_override("margin_bottom", int(8 * s))
-	_main_holder.resized.connect(_center_main)
+	# The chat fills the main screen, with only a small edge margin.
+	for side in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
+		_main_holder.add_theme_constant_override(side, int(8 * s))
 	EditorInterface.get_editor_main_screen().add_child(_main_holder)
-
-
-## Keeps the chat in a readable centred column on wide screens.
-func _center_main() -> void:
-	var s := EditorInterface.get_editor_scale()
-	var side := int(maxf(12.0 * s, (_main_holder.size.x - MAIN_MAX_WIDTH * s) * 0.5))
-	_main_holder.add_theme_constant_override("margin_left", side)
-	_main_holder.add_theme_constant_override("margin_right", side)
 
 
 # ---------------------------------------------------------------- update guard
