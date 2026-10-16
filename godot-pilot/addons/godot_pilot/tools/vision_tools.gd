@@ -83,3 +83,11 @@ static func _fit(img: Image, max_size: int) -> void:
 		return
 	var s := float(max_size) / float(longest)
 	img.resize(maxi(1, roundi(w * s)), maxi(1, roundi(h * s)), Image.INTERPOLATE_BILINEAR)
+
+
+func group_title() -> String:
+	return "Screenshots"
+
+
+func is_core() -> bool:
+	return true

@@ -20,6 +20,40 @@ func get_tools() -> Array:
 	return []
 
 
+# ---------------------------------------------------------------- tool profiles
+# Core groups are always offered to the model. Optional groups are offered when the project
+# uses them (is_relevant) or the user turns them on in Settings > Tools. Every tool stays
+# reachable through find_tools / call_tool, so hiding a group never removes a capability.
+
+## Short id used in settings, e.g. "tilemap".
+func group_id() -> String:
+	return get_script().resource_path.get_file().get_basename().trim_suffix("_tools")
+
+
+## Name shown in Settings and in find_tools.
+func group_title() -> String:
+	return group_id().capitalize()
+
+
+## Override and return true for groups that are always offered.
+func is_core() -> bool:
+	return false
+
+
+## Override: node/script classes whose presence in the project makes this group relevant.
+func relevant_classes() -> Array:
+	return []
+
+
+## `project_classes` holds every node type and script base used in the project's scenes and
+## scripts (see tool_registry.gd). Override for other signals, e.g. "the game is running".
+func is_relevant(project_classes: Dictionary) -> bool:
+	for c in relevant_classes():
+		if project_classes.has(c):
+			return true
+	return false
+
+
 # ---------------------------------------------------------------- building tools
 
 func _tool(tool_name: String, kind: String, description: String, properties: Dictionary, required: Array, method: Callable) -> RefCounted:

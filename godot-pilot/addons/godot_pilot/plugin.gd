@@ -30,6 +30,7 @@ const TOOL_GROUPS := [
 	preload("tools/tilemap_tools.gd"),
 	preload("tools/animation_tools.gd"),
 	preload("tools/build_tools.gd"),
+	preload("tools/meta_tools.gd"),
 ]
 
 const RUNTIME_AUTOLOAD := "GodotPilotRuntime"

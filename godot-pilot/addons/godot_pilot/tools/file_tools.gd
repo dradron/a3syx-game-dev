@@ -295,3 +295,11 @@ func _write_result(path: String, content: String, created: bool) -> Dictionary:
 	elif needs_import(path):
 		result["hint"] = "Asset import started. Call refresh_filesystem with this path to confirm it loads before using it."
 	return result
+
+
+func group_title() -> String:
+	return "Text files"
+
+
+func is_core() -> bool:
+	return true

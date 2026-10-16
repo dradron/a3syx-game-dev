@@ -33,6 +33,8 @@ const DEFAULTS := {
 	"response_style": "concise",
 	"git/allow_push": false,
 	"ui/font_size": 14,
+	"tools/profile": "smart",
+	"tools/groups": {},
 	"web_access": true,
 	"max_iterations": 25,
 	"tool_result_limit_kb": 20,

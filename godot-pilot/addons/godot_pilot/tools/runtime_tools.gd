@@ -73,3 +73,11 @@ func _call_method(args: Dictionary) -> Dictionary:
 func _get_performance(args: Dictionary) -> Dictionary:
 	var seconds := clampf(float(args.get("seconds", 3.0)), 0.5, 30.0)
 	return await _request("perf", {"seconds": seconds}, int(seconds * 1000.0) + 10000)
+
+
+func group_title() -> String:
+	return "Running-game control (input, live values)"
+
+
+func is_relevant(_project_classes: Dictionary) -> bool:
+	return EditorInterface.is_playing_scene()

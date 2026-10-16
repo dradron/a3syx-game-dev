@@ -283,3 +283,11 @@ static func parse_check_output(text: String) -> Array:
 			"severity": "error" if m.get_string(1) == "ERROR" else "warning",
 		})
 	return out
+
+
+func group_title() -> String:
+	return "Scripts"
+
+
+func is_core() -> bool:
+	return true

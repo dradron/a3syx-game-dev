@@ -347,3 +347,11 @@ static func _load_texture(path: String) -> Texture2D:
 	if check_path(path) != "" or not ResourceLoader.exists(path):
 		return null
 	return load(path) as Texture2D
+
+
+func group_title() -> String:
+	return "Animation"
+
+
+func relevant_classes() -> Array:
+	return ["AnimationPlayer", "AnimatedSprite2D", "AnimatedSprite3D"]

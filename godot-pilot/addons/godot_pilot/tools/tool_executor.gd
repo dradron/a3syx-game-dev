@@ -51,6 +51,13 @@ func execute(tool_name: String, arguments: Variant, source: String = SOURCE_CHAT
 	if call_id == "":
 		_next_id += 1
 		call_id = "%s-%d" % [source, _next_id]
+	# call_tool runs another tool by name (see meta_tools.gd); unwrap it so approvals, cards and
+	# results are those of the real tool.
+	if tool_name == "call_tool" and typeof(arguments) == TYPE_DICTIONARY:
+		tool_name = str(arguments.get("name", ""))
+		arguments = arguments.get("arguments", {})
+		if tool_name == "call_tool":
+			return _finish({"id": call_id, "name": tool_name, "arguments": arguments, "source": source}, ToolBase.fail("call_tool cannot call itself."))
 	var info := {"id": call_id, "name": tool_name, "arguments": arguments, "source": source}
 	var tool: RefCounted = registry.get_tool(tool_name)
 	if tool == null:

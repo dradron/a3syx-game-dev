@@ -250,3 +250,11 @@ static func _signature(m: Dictionary, with_return: bool = true) -> String:
 	if int(m.get("flags", 0)) & METHOD_FLAG_STATIC:
 		sig = "static " + sig
 	return sig
+
+
+func group_title() -> String:
+	return "Project info and class docs"
+
+
+func is_core() -> bool:
+	return true

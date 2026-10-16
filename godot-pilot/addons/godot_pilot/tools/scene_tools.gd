@@ -159,3 +159,11 @@ func _save_scene(args: Dictionary) -> Dictionary:
 	if save_err != OK:
 		return fail("Saving failed: " + error_string(save_err))
 	return ok({"scene_path": root.scene_file_path})
+
+
+func group_title() -> String:
+	return "Scenes"
+
+
+func is_core() -> bool:
+	return true

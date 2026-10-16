@@ -226,7 +226,8 @@ func run_git_async(args: Array, tree: SceneTree, timeout_ms: int) -> Dictionary:
 	var out_pipe: FileAccess = p.stdio
 	var err_pipe: FileAccess = p.stderr
 	var text := (out_pipe.get_buffer(1 << 20).get_string_from_utf8() + "
-" + err_pipe.get_buffer(1 << 20).get_string_from_utf8()).replace("", "").strip_edges()
+" + err_pipe.get_buffer(1 << 20).get_string_from_utf8()).replace("
+", "").strip_edges()
 	var code := int(OS.call("get_process_exit_code", pid)) if OS.has_method("get_process_exit_code") else 0
 	var failed := text.contains("fatal:") or text.contains("error: failed to push") or text.contains("[rejected]")
 	return {"ok": code == 0 and not failed, "code": code, "output": text}
@@ -273,3 +274,11 @@ func _git_commit(args: Dictionary) -> Dictionary:
 		"files": Array(staged.output.split("\n", false)),
 		"note": "Committed locally. Not pushed.",
 	})
+
+
+func group_title() -> String:
+	return "Git"
+
+
+func is_core() -> bool:
+	return true

@@ -471,3 +471,11 @@ func _search_classes(args: Dictionary) -> Dictionary:
 			if out.size() >= 150:
 				break
 	return ok({"classes": out, "count": out.size()})
+
+
+func group_title() -> String:
+	return "Project settings, input map, autoloads, audio buses"
+
+
+func is_relevant(_project_classes: Dictionary) -> bool:
+	return true

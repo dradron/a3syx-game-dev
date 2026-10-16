@@ -258,3 +258,11 @@ func _run_gdscript(args: Dictionary) -> Dictionary:
 	var obj: RefCounted = script.new()
 	var result: Variant = await obj.call("run", EditorInterface, scene_root())
 	return ok({"result": JsonConvert.to_json(result, 2)})
+
+
+func group_title() -> String:
+	return "Editor control"
+
+
+func is_core() -> bool:
+	return true

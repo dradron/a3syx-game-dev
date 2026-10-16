@@ -100,6 +100,56 @@ func _test_registry() -> void:
 	for n in names:
 		seen[n] = true
 	check(seen.size() == names.size(), "tool names are unique")
+	await _test_profiles()
+
+
+func _test_profiles() -> void:
+	print("\n-- tool profiles and discovery")
+	var reg: RefCounted = plugin.registry
+	var keep_profile: Variant = Settings.get_value("tools/profile")
+	var keep_groups: Variant = Settings.get_value("tools/groups")
+	Settings.set_value("tools/profile", "smart")
+	Settings.set_value("tools/groups", {})
+	var listed: Array = reg.listed_names()
+	check(listed.size() < reg.names().size(), "smart profile lists fewer tools", "%d of %d" % [listed.size(), reg.names().size()])
+	check("find_tools" in listed and "call_tool" in listed and "add_node" in listed, "core and discovery tools are listed")
+	check(not "game_send_input" in listed, "running-game tools hidden while nothing runs")
+	check(reg.list().size() == listed.size(), "list() follows the profile")
+	Settings.set_value("tools/groups", {"tilemap": "on", "node_ops": "off"})
+	listed = reg.listed_names()
+	check("tilemap_set_cells" in listed and not "find_nodes" in listed, "per-group overrides")
+	Settings.set_value("tools/profile", "all")
+	check(reg.listed_names().size() == reg.names().size(), "all profile lists everything")
+	Settings.set_value("tools/profile", "smart")
+	Settings.set_value("tools/groups", {})
+
+	var groups: Dictionary = await t("find_tools")
+	check(groups.ok and groups.result.groups.any(func(g: Dictionary) -> bool: return g.group == "tilemap" and g.tools > 0), "find_tools lists groups", groups.get("result"))
+	var found: Dictionary = await t("find_tools", {"query": "tile cells"})
+	check(found.ok and found.result.tools.any(func(x: Dictionary) -> bool: return x.name == "tilemap_set_cells" and x.has("input_schema")), "find_tools by query returns schemas", found.get("result"))
+	var by_group: Dictionary = await t("find_tools", {"group": "animation"})
+	check(by_group.ok and by_group.result.tools.size() == reg.tools_of(reg.group_of("create_animation")).size(), "find_tools by group")
+	var called: Dictionary = await t("call_tool", {"name": "get_project_info", "arguments": {}})
+	check(called.ok and called.result.name == "GodotPilot Demo", "call_tool runs a tool", called.get("error"))
+	var bad: Dictionary = await t("call_tool", {"name": "no_such_tool"})
+	check(not bad.ok and "Unknown tool" in bad.error, "call_tool with an unknown tool")
+	var loop: Dictionary = await t("call_tool", {"name": "call_tool", "arguments": {"name": "get_project_info"}})
+	check(not loop.ok, "call_tool cannot call itself")
+	# Approvals apply to the inner tool.
+	var asked: Array = []
+	var ex: RefCounted = plugin.executor
+	var keep_handler: Callable = ex.approval_handler
+	var keep_auto: Variant = Settings.get_value("auto_approve")
+	Settings.set_value("auto_approve", false)
+	ex.approval_handler = func(info: Dictionary) -> String:
+		asked.append(info.name)
+		return "reject"
+	var rejected: Dictionary = await ex.execute("call_tool", {"name": "create_folder", "arguments": {"path": "res://t2/nope"}}, "chat")
+	check(not rejected.ok and asked == ["create_folder"] and not DirAccess.dir_exists_absolute("res://t2/nope"), "call_tool asks for approval of the real tool", asked)
+	ex.approval_handler = keep_handler
+	Settings.set_value("auto_approve", keep_auto)
+	Settings.set_value("tools/profile", keep_profile)
+	Settings.set_value("tools/groups", keep_groups)
 
 
 # ---------------------------------------------------------------- nodes

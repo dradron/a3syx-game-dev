@@ -94,3 +94,11 @@ static func html_to_text(html: String) -> String:
 static func _entities(s: String) -> String:
 	return s.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"") \
 		.replace("&#39;", "'").replace("&apos;", "'").replace("&amp;", "&")
+
+
+func group_title() -> String:
+	return "Web"
+
+
+func is_core() -> bool:
+	return true

@@ -413,3 +413,11 @@ static func bits_to_layers(bits: int) -> Array:
 		if bits & (1 << i):
 			out.append(i + 1)
 	return out
+
+
+func group_title() -> String:
+	return "Node organisation (groups, signals, layout, layers)"
+
+
+func is_relevant(_project_classes: Dictionary) -> bool:
+	return true

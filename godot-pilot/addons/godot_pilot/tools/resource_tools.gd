@@ -315,3 +315,11 @@ static func _similar(type: String) -> Array:
 		if c.to_lower().contains(type.to_lower()) or type.to_lower().similarity(c.to_lower()) > 0.6:
 			out.append(c)
 	return out.slice(0, 8)
+
+
+func group_title() -> String:
+	return "Resources and shader materials"
+
+
+func relevant_classes() -> Array:
+	return ["ShaderMaterial", "Shader"]

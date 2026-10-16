@@ -329,3 +329,11 @@ func _get_cells(args: Dictionary) -> Dictionary:
 		if out.size() >= MAX_LIST:
 			break
 	return ok({"cells": out, "count": out.size(), "truncated": out.size() >= MAX_LIST})
+
+
+func group_title() -> String:
+	return "Tile maps"
+
+
+func relevant_classes() -> Array:
+	return ["TileMapLayer", "TileMap"]

@@ -434,3 +434,11 @@ func _set_selection(args: Dictionary) -> Dictionary:
 	if nodes.size() == 1:
 		EditorInterface.edit_node(nodes[0])
 	return ok({"selected": args.paths})
+
+
+func group_title() -> String:
+	return "Nodes"
+
+
+func is_core() -> bool:
+	return true

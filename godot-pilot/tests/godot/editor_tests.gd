@@ -80,7 +80,7 @@ func _test_registry() -> void:
 			"attach_script", "connect_signal", "get_class_docs", "run_project", "run_current_scene",
 			"stop_project", "get_output_log", "validate_script", "capture_viewport", "get_selection", "set_selection"]:
 		check(required in names, "tool registered: " + required)
-	for d in plugin.registry.list():
+	for d in plugin.registry.list_all():
 		check(d.kind in ["read", "write"] and d.input_schema.get("type") == "object" and d.description != "", "schema ok: " + d.name)
 	var bad: Dictionary = await t("add_node", {})
 	check(not bad.ok and "missing required" in bad.error, "missing argument rejected", bad.error)

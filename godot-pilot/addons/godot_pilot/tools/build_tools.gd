@@ -164,3 +164,12 @@ func _run_shell_command(args: Dictionary) -> Dictionary:
 		return fail("Empty command")
 	var timeout := clampi(int(args.get("timeout_seconds", 120)), 1, 600)
 	return _result(await run_shell(command, timeout * 1000))
+
+
+func group_title() -> String:
+	return "Tests, export and terminal"
+
+
+func is_relevant(_project_classes: Dictionary) -> bool:
+	return FileAccess.file_exists("res://export_presets.cfg") or DirAccess.dir_exists_absolute("res://addons/gut") \
+		or DirAccess.dir_exists_absolute("res://addons/gdUnit4")

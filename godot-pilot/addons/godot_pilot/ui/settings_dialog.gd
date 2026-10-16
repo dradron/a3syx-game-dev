@@ -46,6 +46,10 @@ var _cc_signin: Button
 var _login_poll := 0
 var _auto_approve: CheckBox
 var _auto_dangerous: CheckBox
+var _tool_profile: OptionButton
+var _tool_groups_grid: GridContainer
+var _tool_group_modes := {}  # group id -> OptionButton
+var _tool_count: Label
 var _style: OptionButton
 var _allow_all: CheckBox
 var _font_size: SpinBox
@@ -198,6 +202,21 @@ func _build() -> void:
 	_limit_kb.suffix = "KB"
 	_row(grid, "Tool result limit", _limit_kb)
 
+	grid = _section(root, "Tools")
+	_tool_profile = OptionButton.new()
+	_tool_profile.add_item("Smart: core tools plus the groups this project uses")
+	_tool_profile.add_item("All: offer every tool to the model")
+	_tool_profile.tooltip_text = "Fewer listed tools keep requests smaller and faster. Hidden tools stay available: the agent finds them with find_tools and runs them with call_tool."
+	_tool_profile.item_selected.connect(func(_i: int) -> void: _update_tool_count())
+	_row(grid, "Profile", _tool_profile)
+	_tool_count = Label.new()
+	_tool_count.add_theme_color_override("font_color", Color(0.65, 0.72, 0.82))
+	_row(grid, "", _tool_count)
+	_tool_groups_grid = GridContainer.new()
+	_tool_groups_grid.columns = 2
+	_tool_groups_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	root.add_child(_tool_groups_grid)
+
 	grid = _section(root, "MCP bridge (external agents)")
 	_bridge_enabled = CheckBox.new()
 	_bridge_enabled.text = "Accept connections on 127.0.0.1"
@@ -296,6 +315,7 @@ func _load_global() -> void:
 	_token_file.button_pressed = bool(Settings.get_value("bridge/write_token_file"))
 	_token.text = str(Settings.get_value("bridge/token"))
 	_server_cmd.text = str(Settings.get_value("mcp/server_command"))
+	_load_tool_groups()
 	_info.text = "Bridge: %s" % (plugin.bridge.get_status() if plugin != null and plugin.bridge != null else "?")
 
 
@@ -371,6 +391,7 @@ func _save() -> void:
 	Settings.set_value("ui/font_size", int(_font_size.value))
 	Settings.set_value("max_iterations", int(_max_iter.value))
 	Settings.set_value("tool_result_limit_kb", int(_limit_kb.value))
+	_save_tool_groups()
 	var bridge_changed: bool = bool(Settings.get_value("bridge/enabled")) != _bridge_enabled.button_pressed \
 		or int(Settings.get_value("bridge/port")) != int(_port.value) \
 		or str(Settings.get_value("bridge/token")) != _token.text \
@@ -541,6 +562,75 @@ func _on_claude_sign_in() -> void:
 			break
 	if my_poll == _login_poll and is_inside_tree():
 		_refresh_claude_status()
+
+
+# ---------------------------------------------------------------- tool profile
+
+const TOOL_MODES := ["auto", "on", "off"]
+
+
+func _registry() -> RefCounted:
+	return plugin.get("registry") if plugin != null else null
+
+
+## One row per optional tool group: Auto (listed when the project uses it), On or Off.
+func _load_tool_groups() -> void:
+	_tool_profile.select(1 if str(Settings.get_value("tools/profile")) == "all" else 0)
+	for c in _tool_groups_grid.get_children():
+		c.queue_free()
+	_tool_group_modes.clear()
+	var reg := _registry()
+	if reg == null:
+		return
+	for g in reg.groups():
+		if g.is_core():
+			continue
+		var label := Label.new()
+		label.text = "%s (%d)" % [g.group_title(), reg.tools_of(g).size()]
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		label.clip_text = true
+		_tool_groups_grid.add_child(label)
+		var mode := OptionButton.new()
+		mode.add_item("Auto")
+		mode.add_item("Always")
+		mode.add_item("Off")
+		mode.tooltip_text = "Auto lists these tools when the project uses them. Off still leaves them reachable through find_tools."
+		mode.select(maxi(0, TOOL_MODES.find(reg.group_mode(g.group_id()))))
+		mode.item_selected.connect(func(_i: int) -> void: _update_tool_count())
+		_tool_groups_grid.add_child(mode)
+		_tool_group_modes[g.group_id()] = mode
+	_update_tool_count()
+
+
+func _pending_group_modes() -> Dictionary:
+	var out := {}
+	for id: String in _tool_group_modes:
+		var mode: String = TOOL_MODES[(_tool_group_modes[id] as OptionButton).selected]
+		if mode != "auto":
+			out[id] = mode
+	return out
+
+
+func _update_tool_count() -> void:
+	var reg := _registry()
+	if reg == null or _tool_count == null:
+		return
+	var keep_profile: Variant = Settings.get_value("tools/profile")
+	var keep_groups: Variant = Settings.get_value("tools/groups")
+	Settings.set_value("tools/profile", "all" if _tool_profile.selected == 1 else "smart")
+	Settings.set_value("tools/groups", _pending_group_modes())
+	var listed: int = reg.listed_names().size()
+	Settings.set_value("tools/profile", keep_profile)
+	Settings.set_value("tools/groups", keep_groups)
+	_tool_count.text = "%d of %d tools offered to the model; the rest are found on demand." % [listed, reg.names().size()]
+	for c in _tool_groups_grid.get_children():
+		if c is OptionButton:
+			c.disabled = _tool_profile.selected == 1
+
+
+func _save_tool_groups() -> void:
+	Settings.set_value("tools/profile", "all" if _tool_profile.selected == 1 else "smart")
+	Settings.set_value("tools/groups", _pending_group_modes())
 
 
 # ---------------------------------------------------------------- all permissions

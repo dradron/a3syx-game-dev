@@ -216,3 +216,7 @@ static func parse_dependency(d: String) -> Dictionary:
 		if ResourceUID.has_id(id):
 			path = ResourceUID.get_id_path(id)
 	return {"path": path, "type": type}
+
+
+func group_title() -> String:
+	return "Scene operations (inherit, save branch, dependencies)"

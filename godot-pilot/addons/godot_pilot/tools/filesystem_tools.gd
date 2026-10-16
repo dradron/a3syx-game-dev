@@ -463,3 +463,11 @@ func _referrers(path: String) -> Array:
 		if typeof(v) == TYPE_STRING and (v as String).contains(path):
 			out.append("res://project.godot (%s)" % p.name)
 	return out
+
+
+func group_title() -> String:
+	return "File management"
+
+
+func is_core() -> bool:
+	return true

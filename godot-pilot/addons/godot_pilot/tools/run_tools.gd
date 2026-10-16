@@ -98,3 +98,11 @@ func _get_output_log(args: Dictionary) -> Dictionary:
 func _recorded_errors() -> Array:
 	var dbg: Variant = plugin.get("debugger_plugin")
 	return dbg.recent_errors.duplicate() if dbg != null else []
+
+
+func group_title() -> String:
+	return "Running the game"
+
+
+func is_core() -> bool:
+	return true
