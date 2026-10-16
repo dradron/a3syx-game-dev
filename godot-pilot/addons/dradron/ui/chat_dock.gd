@@ -275,6 +275,7 @@ func _build_ui() -> void:
 	_messages.set_text_size(int(Settings.get_value("ui/font_size")))
 	_scroll.get_v_scroll_bar().changed.connect(_on_scroll_range_changed)
 	_scroll.get_v_scroll_bar().value_changed.connect(_on_scroll_value_changed)
+	pad.item_rect_changed.connect(_check_load_earlier)
 
 	# Status line: what the agent is doing (spinner, elapsed time, tokens), or model info when idle.
 	var status_box := VBoxContainer.new()
@@ -1539,6 +1540,67 @@ func _on_executor_finished(info: Dictionary, result: Dictionary) -> void:
 func _on_scroll_value_changed(_v: float) -> void:
 	var bar := _scroll.get_v_scroll_bar()
 	_stick_to_bottom = bar.value + bar.page >= bar.max_value - 24 * _scale
+	_check_load_earlier()
+
+
+## Scrolling moves the transcript's content; this also catches scrolls set from code (smooth
+## scrolling, the prompt rail), which the scrollbar's value signal can miss.
+func _check_load_earlier() -> void:
+	if _render_from > 0 and Time.get_ticks_msec() >= _lazy_armed_at and _scroll.scroll_vertical < LOAD_MORE_AT * _scale:
+		_load_earlier.call_deferred()
+
+
+# ---------------------------------------------------------------- lazy loading
+
+## A reopened chat shows its last LAZY_TURNS turns; scrolling near the top loads earlier ones.
+const LAZY_TURNS := 12
+## Distance from the top (unscaled px) at which earlier messages load.
+const LOAD_MORE_AT := 160.0
+## Index in agent.history of the first message on screen (0 = the whole chat is shown).
+var _render_from := 0
+var _loading_earlier := false
+## A reopened chat first lays out at the top before it scrolls to the end; loading waits until then.
+var _lazy_armed_at := 0
+
+
+## Indices of the messages that start a turn (a user message with text), oldest first.
+static func turn_starts(history: Array) -> Array[int]:
+	var out: Array[int] = []
+	for i in history.size():
+		var m: Dictionary = history[i]
+		if m.get("role") == "user" and (m.get("content", []) as Array).any(func(b: Variant) -> bool: return typeof(b) == TYPE_DICTIONARY and b.get("type") == "text" and not b.has("_context")):
+			out.append(i)
+	return out
+
+
+## Where to start drawing so `turns` more turns appear above message `before`.
+static func earlier_start(history: Array, before: int, turns: int) -> int:
+	var starts := turn_starts(history).filter(func(i: int) -> bool: return i < before)
+	return 0 if starts.size() <= turns else int(starts[starts.size() - turns])
+
+
+## Redraws the chat from an earlier turn and keeps the same message under the user's eyes.
+## Tool cards group with their neighbours as they are added, so the transcript is redrawn
+## rather than having older items inserted above. Skipped while a reply is streaming.
+func _load_earlier() -> void:
+	if _loading_earlier or _busy or agent.running:
+		return
+	_loading_earlier = true
+	var bar := _scroll.get_v_scroll_bar()
+	var height_before := bar.max_value
+	var value_before := bar.value
+	_smooth_scroll.stop()
+	_scroll.modulate.a = 0.0  # hide the one frame where the redraw is not yet scrolled into place
+	_render_from = earlier_start(agent.history, _render_from, LAZY_TURNS)
+	_messages.clear_messages()
+	_cards.clear()
+	_bubble = null
+	_render_history(agent.history, _render_from)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	bar.value = value_before + (bar.max_value - height_before)
+	_scroll.modulate.a = 1.0
+	_loading_earlier = false
 
 
 func _on_scroll_range_changed() -> void:
@@ -1570,6 +1632,7 @@ func _new_chat() -> void:
 	_bubble = null
 	_queue.clear()
 	_send_now = ""
+	_render_from = 0
 	_refresh_queue()
 	_chat_id = Time.get_datetime_string_from_system(false, false).replace(":", "-").replace("T", "_") + "_%d" % (randi() % 1000)
 	_chat_title = ""
@@ -1732,7 +1795,9 @@ func _load_chat_file(path: String) -> bool:
 	var history: Array = data.history
 	var repaired := repair_history(history)
 	agent.reset(history, str(data.get("claude_code_session", "")))
-	_render_history(agent.history)
+	_render_from = earlier_start(agent.history, agent.history.size(), LAZY_TURNS)
+	_lazy_armed_at = Time.get_ticks_msec() + 600
+	_render_history(agent.history, _render_from)
 	if data.get("in_progress", false) or repaired:
 		_messages.add_action_notice("Godot closed while Dradron was working on this.", "Continue", _continue_run, true)
 	_update_placeholder()
@@ -1757,8 +1822,11 @@ static func repair_history(history: Array) -> bool:
 	return true
 
 
-func _render_history(history: Array) -> void:
-	for m in history:
+func _render_history(history: Array, from: int = 0) -> void:
+	if from > 0:
+		_messages.add_notice("Earlier messages load as you scroll up.")
+	for idx in range(from, history.size()):
+		var m: Dictionary = history[idx]
 		var content: Array = m.get("content", [])
 		if m.get("role") == "user":
 			var labels: Array = []

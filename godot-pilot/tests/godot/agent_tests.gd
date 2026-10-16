@@ -47,6 +47,7 @@ func run(p: EditorPlugin) -> void:
 	await _test_dock_stop()
 	await _test_dock_queue()
 	await _test_stop_kills_commands()
+	await _test_lazy_history()
 	await _test_continue_and_update_guard()
 	await _test_long_message_collapse()
 	await _test_fix_errors_flow()
@@ -704,3 +705,43 @@ func _test_stop_kills_commands() -> void:
 		var out: Array = []
 		OS.execute("tasklist", ["/FI", "IMAGENAME eq PING.EXE", "/NH"], out)
 		check(not "\n".join(PackedStringArray(out)).to_lower().contains("ping.exe"), "the command's child process is gone too", out)
+
+
+func _user_bubbles(dock: Control) -> int:
+	return dock._messages.get_children().filter(func(c: Node) -> bool: return "_plain" in c and c.has_method("set_collapsed")).size()
+
+
+func _test_lazy_history() -> void:
+	print("\n-- dock: long chats load earlier messages on scroll")
+	var dock: Control = plugin.dock
+	var history: Array = []
+	for i in 30:
+		history.append({"role": "user", "content": [{"type": "text", "text": "question %d" % i}]})
+		history.append({"role": "assistant", "provider": "anthropic", "content": [{"type": "text", "text": "answer %d\n\n%s" % [i, "A line of explanation.\n".repeat(6)]}]})
+	var path := "user://dradron/chats/lazy_test.json"
+	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_string(JSON.stringify({"id": "lazy_test", "title": "Lazy", "history": history}))
+	f.close()
+	check(dock._load_chat_file(path), "long chat opens")
+	for i in 5:
+		await plugin.get_tree().process_frame
+	check(_user_bubbles(dock) == 12 and dock._render_from > 0, "only the last 12 turns are drawn at first", _user_bubbles(dock))
+	check(dock.agent.history.size() == 60, "the whole chat is still in the conversation")
+	await plugin.get_tree().create_timer(0.8).timeout
+	var loads := 0
+	while dock._render_from > 0 and loads < 5:
+		var before := _user_bubbles(dock)
+		dock._scroll.scroll_vertical = 0
+		var until := Time.get_ticks_msec() + 3000
+		while _user_bubbles(dock) == before and Time.get_ticks_msec() < until:
+			await plugin.get_tree().process_frame
+		for i in 4:
+			await plugin.get_tree().process_frame
+		loads += 1
+		if loads == 1:
+			check(_user_bubbles(dock) == 24, "scrolling to the top loads 12 more turns", _user_bubbles(dock))
+			check(dock._scroll.scroll_vertical > 300, "the view stays on the same messages (no jump to the top)", dock._scroll.scroll_vertical)
+	check(_user_bubbles(dock) == 30 and dock._render_from == 0, "keeps loading until the whole chat is shown", _user_bubbles(dock))
+	DirAccess.remove_absolute(path)
+	dock._new_chat()
