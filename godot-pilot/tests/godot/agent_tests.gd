@@ -44,6 +44,7 @@ func run(p: EditorPlugin) -> void:
 	await _test_cancel()
 	await _test_fetch_models()
 	await _test_dock_flow()
+	await _test_dock_stop()
 	await _test_fix_errors_flow()
 	await _test_acceptance_chat()
 	await _test_image_attachments()
@@ -232,6 +233,25 @@ func _test_fetch_models() -> void:
 		check(r.ok and r.models.size() > 0, p + ": fetch_models", r)
 
 
+func _test_dock_stop() -> void:
+	print("
+-- dock: Stop button")
+	Settings.set_value("provider", "anthropic")
+	var dock: Control = plugin.dock
+	dock._new_chat()
+	dock._send("slow please")
+	var until := Time.get_ticks_msec() + 5000
+	while not dock.agent.running and Time.get_ticks_msec() < until:
+		await plugin.get_tree().process_frame
+	await plugin.get_tree().create_timer(0.3).timeout
+	check(dock._send_btn.running, "Stop shown during a slow reply")
+	dock._send_btn.pressed.emit()
+	await _wait_idle(dock)
+	var stopped: Array = dock._messages.find_children("*", "Label", true, false).filter(func(l: Label) -> bool: return l.text.begins_with("Stopped after"))
+	check(not dock.agent.running and stopped.size() == 1, "pressing Stop ends the run and says so", stopped.size())
+	check(not dock._send_btn.running, "button is Send again after stopping")
+
+
 func _test_dock_flow() -> void:
 	print("\n-- dock: approve / reject through the UI")
 	Settings.set_value("provider", "anthropic")
@@ -241,11 +261,13 @@ func _test_dock_flow() -> void:
 	dock._send("make a sprite")
 	var card: Variant = await _wait_for_awaiting_card(dock)
 	check(card != null, "approval card shown for a write tool")
+	check(dock._send_btn.running and dock._send_btn.tooltip_text == "Stop", "send button turns into Stop while the agent works")
 	if card != null:
 		check(card.header.text.contains("Sprite2D") and card.header.tooltip_text.contains("add_node"), "card says what it does in plain words", card.header.text)
 		card.resolve("approve")
 	await _wait_idle(dock)
 	check(root().has_node("MockSprite"), "approved call ran")
+	check(not dock._send_btn.running and dock._send_btn.tooltip_text.begins_with("Send"), "back to Send when the run ends")
 	var saved := DirAccess.get_files_at("user://godot_pilot/chats")
 	check(saved.size() >= 1, "chat history saved", saved)
 	var last_msg: Dictionary = dock.agent.history[-1]

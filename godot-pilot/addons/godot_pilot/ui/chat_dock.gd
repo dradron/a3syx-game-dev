@@ -296,8 +296,13 @@ func _build_ui() -> void:
 	_prompt.custom_minimum_size.y = clampf(float(Settings.get_value("ui/prompt_height")), 40.0, 600.0) * _scale
 	_prompt.tooltip_text = "Enter to send, Shift+Enter for a new line"
 	_prompt.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	# Indent the text to the left edge of the "+" glyph below it (drawn centred in a 28 px
+	# button, arms 0.22 of its size), so the input and the toolbar line up.
+	var text_box := StyleBoxEmpty.new()
+	text_box.content_margin_left = roundf(28.0 * (0.5 - 0.22)) * _scale
+	text_box.content_margin_right = text_box.content_margin_left
 	for state in ["normal", "focus", "read_only"]:
-		_prompt.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+		_prompt.add_theme_stylebox_override(state, text_box)
 	_prompt.gui_input.connect(_on_input_gui)
 	col.add_child(_prompt)
 
@@ -372,8 +377,13 @@ func _build_ui() -> void:
 	_update_footer()
 
 
+## True from the moment a message is sent until the run ends. The agent only sets its own
+## `running` once run() starts, so the send/stop button follows this flag instead.
+var _busy := false
+
+
 func _update_send_button() -> void:
-	var running: bool = agent != null and agent.running
+	var running: bool = _busy or (agent != null and agent.running)
 	var send := _send_btn as SendButton
 	send.running = running
 	send.ready_to_send = _prompt.text.strip_edges() != "" or not _images.is_empty()
@@ -405,7 +415,7 @@ func _reset_prompt_height() -> void:
 
 
 func _on_send_pressed() -> void:
-	if agent.running:
+	if _busy or agent.running:
 		_on_stop()
 	else:
 		_send()
@@ -1122,6 +1132,7 @@ func _send(text: String = "", force_context: Array = []) -> void:
 
 
 func _set_running(on: bool) -> void:
+	_busy = on
 	_model_select.disabled = on
 	_new_btn.disabled = on
 	_history_btn.disabled = on
