@@ -50,6 +50,7 @@ func run(p: EditorPlugin) -> void:
 	await _test_lazy_history()
 	await _test_history_window()
 	await _test_voice_plumbing()
+	await _test_stay_on_tab()
 	await _test_continue_and_update_guard()
 	await _test_long_message_collapse()
 	await _test_fix_errors_flow()
@@ -844,3 +845,34 @@ func _test_voice_plumbing() -> void:
 	dock._on_voice_text("make the player", "jump higher")
 	check(dock._prompt.text == "Please make the player jump higher", "speech is added to what was already typed, live", dock._prompt.text)
 	dock._prompt.text = ""
+
+
+func _test_stay_on_tab() -> void:
+	print("\n-- the Dradron tab stays in front while tools open scenes and scripts")
+	var tree := plugin.get_tree()
+	EditorInterface.set_main_screen_editor("Dradron")
+	for i in 10:
+		await tree.process_frame
+	if not plugin._tab_open:
+		check(true, "(no main-screen tab in this editor mode; skipped)")
+		return
+	var seen: Array = []
+	var on_change := func(sc: String) -> void: seen.append(sc)
+	plugin.main_screen_changed.connect(on_change)
+	await plugin.executor.execute("create_script", {"path": "res://stay/level.gd", "extends": "Node2D", "overwrite": true}, "mcp")
+	await plugin.executor.execute("open_in_editor", {"path": "res://stay/level.gd"}, "mcp")
+	for i in 60:
+		await tree.process_frame
+	plugin.main_screen_changed.disconnect(on_change)
+	check(plugin._tab_open, "a tool opening a script does not take the user away from the Dradron tab", seen)
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	click.position = Vector2(400, 2)
+	Input.parse_input_event(click)
+	await tree.process_frame
+	await plugin.executor.execute("get_project_info", {}, "mcp")
+	EditorInterface.set_main_screen_editor("2D")
+	for i in 30:
+		await tree.process_frame
+	check(not plugin._tab_open, "a tab the user clicks in the top bar is respected")

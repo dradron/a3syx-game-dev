@@ -85,6 +85,8 @@ func _enter_tree() -> void:
 	for group_script in TOOL_GROUPS:
 		registry.register_group(group_script.new(self))
 	executor = ToolExecutor.new(registry)
+	executor.tool_started.connect(_on_tool_started)
+	executor.tool_finished.connect(_on_tool_finished)
 
 	debugger_plugin = DebuggerPlugin.new()
 	add_debugger_plugin(debugger_plugin)
@@ -127,6 +129,7 @@ func _get_plugin_icon() -> Texture2D:
 
 
 func _make_visible(visible: bool) -> void:
+	_tab_open = visible
 	if _main_holder == null or dock == null:
 		return
 	_main_holder.visible = visible
@@ -139,8 +142,45 @@ func _make_visible(visible: bool) -> void:
 
 
 func _on_main_screen_changed(screen: String) -> void:
-	if screen != _get_plugin_name():
-		_last_screen = screen
+	if screen == _get_plugin_name():
+		return
+	_last_screen = screen
+	# A tool opening a scene or script makes Godot switch to 2D / 3D / Script. If the user was
+	# watching the Dradron tab, go back to it; a switch the user clicked is left alone.
+	var tool_window := _tools_running > 0 or Time.get_ticks_msec() < _tool_grace_until
+	var user_clicked := Time.get_ticks_msec() - _last_click_ms < 400
+	if _keep_tab and tool_window and not user_clicked:
+		EditorInterface.set_main_screen_editor.call_deferred(_get_plugin_name())
+
+
+# While the agent's tools run, keep the Dradron tab in front if that is where the user was.
+var _tab_open := false
+var _keep_tab := false
+var _tools_running := 0
+var _tool_grace_until := 0
+var _last_click_ms := -100000
+
+
+func _on_tool_started(_info: Dictionary) -> void:
+	if _tools_running == 0 and Time.get_ticks_msec() >= _tool_grace_until:
+		_keep_tab = _tab_open
+	_tools_running += 1
+
+
+func _on_tool_finished(_info: Dictionary, _result: Dictionary) -> void:
+	_tools_running = maxi(0, _tools_running - 1)
+	# Some screen switches happen a moment after the tool returns (deferred by the editor).
+	_tool_grace_until = Time.get_ticks_msec() + 1000
+
+
+## Remembers clicks in the editor's top bar (where the 2D / 3D / Script / Dradron buttons are),
+## so a screen switch the user made is told apart from one a tool caused. Clicks in the chat
+## (Approve, scrolling) do not count.
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		var main_screen := EditorInterface.get_editor_main_screen()
+		if main_screen != null and event.position.y < main_screen.global_position.y:
+			_last_click_ms = Time.get_ticks_msec()
 
 
 func _build_holders() -> void:
