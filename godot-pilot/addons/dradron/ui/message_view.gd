@@ -8,6 +8,7 @@ extends VBoxContainer
 
 const Markdown = preload("markdown.gd")
 const Icons = preload("icons.gd")
+const ImagePreview = preload("image_preview.gd")
 
 const ARG_PREVIEW_CHARS := 4000
 const RESULT_PREVIEW_CHARS := 6000
@@ -353,6 +354,7 @@ class UserBubble:
 				t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 				t.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 				t.custom_minimum_size = Vector2(120, 80) * scale
+				ImagePreview.make_clickable(t, "Attached image")
 				row.add_child(t)
 			if _plain.length() < 20:
 				_plain = "x".repeat(20)  # keep the bubble wide enough for the pictures
@@ -749,6 +751,7 @@ class ToolCard:
 		image_rect.expand_mode = TextureRect.EXPAND_FIT_WIDTH_PROPORTIONAL
 		image_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT
 		image_rect.custom_minimum_size = Vector2(0, 160 * scale)
+		ImagePreview.make_clickable(image_rect, "Screenshot")
 		details.add_child(image_rect)
 
 		# Approval prompt.

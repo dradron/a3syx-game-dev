@@ -13,6 +13,7 @@ const Icons = preload("icons.gd")
 const Fonts = preload("fonts.gd")
 const PromptRail = preload("prompt_rail.gd")
 const SmoothScroll = preload("smooth_scroll.gd")
+const ImagePreview = preload("image_preview.gd")
 const VoiceInput = preload("voice_input.gd")
 const ToolGroup = preload("../tools/tool_group.gd")
 const HistoryPanel = preload("history_panel.gd")
@@ -921,7 +922,8 @@ func _image_thumb(entry: Dictionary, index: int) -> Control:
 	frame.clip_children = CanvasItem.CLIP_CHILDREN_AND_DRAW  # rounded corners for the picture too
 	frame.position = Vector2(0, badge * 0.4)
 	frame.size = thumb_size
-	frame.tooltip_text = str(entry.label)
+	frame.tooltip_text = "%s (click to enlarge)" % entry.label
+	ImagePreview.make_clickable(frame, str(entry.label))
 	holder.add_child(frame)
 	var thumb := TextureRect.new()
 	thumb.texture = entry.texture

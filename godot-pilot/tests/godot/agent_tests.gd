@@ -52,6 +52,7 @@ func run(p: EditorPlugin) -> void:
 	await _test_voice_plumbing()
 	await _test_stay_on_tab()
 	_test_prompt_recall()
+	await _test_image_preview()
 	await _test_continue_and_update_guard()
 	await _test_long_message_collapse()
 	await _test_fix_errors_flow()
@@ -916,4 +917,29 @@ func _test_prompt_recall() -> void:
 	_key(dock, KEY_UP)
 	check(dock._prompt.text == "line one\nline two", "Up inside a multi-line message just moves the cursor")
 	dock._prompt.text = ""
+	dock._new_chat()
+
+
+func _test_image_preview() -> void:
+	print("\n-- clicking an image in the chat opens a large preview")
+	var dock: Control = plugin.dock
+	dock._new_chat()
+	var img := Image.create(640, 360, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.2, 0.3, 0.6))
+	dock._messages.add_user("look at this", [], [ImageTexture.create_from_image(img)])
+	await plugin.get_tree().process_frame
+	var thumbs: Array = dock._messages.find_children("*", "TextureRect", true, false).filter(func(t: Node) -> bool: return (t as Control).mouse_default_cursor_shape == Control.CURSOR_POINTING_HAND)
+	check(thumbs.size() == 1, "a sent image is clickable", thumbs.size())
+	if thumbs.is_empty():
+		return
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	thumbs[0].gui_input.emit(click)
+	await plugin.get_tree().process_frame
+	var popups: Array = EditorInterface.get_base_control().get_children().filter(func(c: Node) -> bool: return c is PopupPanel and (c as Window).visible and c.has_meta("dradron_ui"))
+	check(popups.size() == 1 and str(popups[0].find_children("*", "Label", true, false)[0].text).contains("640 × 360"), "the preview opens with the image and its size")
+	for pp in popups:
+		(pp as Window).hide()
+	await plugin.get_tree().process_frame
 	dock._new_chat()
