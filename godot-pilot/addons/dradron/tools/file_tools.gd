@@ -44,8 +44,8 @@ func get_tools() -> Array:
 			{"path": s_str("res:// path."), "content": s_str("Complete file content.")},
 			["path", "content"], _write_file),
 		_tool("refresh_filesystem", ToolBase.KIND_READ,
-			"Rescan the project so the editor sees files changed outside it, and import new or changed assets (images, sounds, fonts, models). Pass paths to (re)import specific files; the result says whether each one can now be loaded. Use this instead of asking the user to reload the project.",
-			{"paths": s_arr("res:// paths of assets to import, e.g. [\"res://assets/ui/guitar.svg\"] (optional).")},
+			"Make the editor see files changed outside it and import new or changed assets (images, sounds, fonts, models). Pass the paths of the new or changed files: they are then imported a few at a time, which is faster and much gentler on the editor than a full rescan (without paths the whole project is rescanned). The result says whether each file can now be loaded. Use this instead of asking the user to reload the project.",
+			{"paths": s_arr("res:// paths of the new or changed files, e.g. [\"res://assets/ui/guitar.svg\"]. Recommended; without it the whole project is rescanned.")},
 			[], _refresh_filesystem),
 		_tool("edit_file", ToolBase.KIND_WRITE,
 			"Make a targeted change to a text file without rewriting it: replace old_text with new_text (old_text must match exactly, including whitespace, and be unique unless replace_all is true), or pass append to add text at the end (the file is created if missing). Example: add a line to .gitignore with {\"path\": \"res://.gitignore\", \"append\": \"addons/foo/\"}.",
@@ -257,24 +257,32 @@ func _refresh_filesystem(args: Dictionary) -> Dictionary:
 		if err != "":
 			return fail(err)
 		paths.append(str(p))
-	# Wait for any running scan, then scan again so new files are picked up and imported.
 	var deadline := Time.get_ticks_msec() + 120000
 	while efs.is_scanning() and Time.get_ticks_msec() < deadline:
 		await tree.process_frame
-	efs.scan()
-	await tree.process_frame
-	while efs.is_scanning() and Time.get_ticks_msec() < deadline:
+	# A full rescan imports everything new at once. Twice the editor crashed inside Godot's
+	# importer right after a large batch of assets (dozens of models, large textures) was
+	# copied in and rescanned in one go. With paths, only those files are registered and
+	# imported, IMPORT_BATCH at a time, with the editor running normally in between.
+	var pending := _needs_import(paths)
+	var dirs_known := true
+	for p in pending:
+		if efs.get_filesystem_path(p.get_base_dir()) == null:
+			dirs_known = false  # a folder the editor has not seen yet: only a scan finds it
+	if paths.is_empty() or not dirs_known:
+		efs.scan()
 		await tree.process_frame
-	# The scan imports new and changed files itself. Only files it missed (Godot 4.3 can skip
-	# files added in the same second as a previous scan) are imported explicitly: importing
-	# the same textures twice in a row means extra texture reloads in the renderer, which is
-	# where an editor crash was seen (Compatibility renderer, a batch of large textures).
-	var missing := PackedStringArray()
-	for p in paths:
-		if FileAccess.file_exists(p) and needs_import(p) and not FileAccess.file_exists(p + ".import"):
-			missing.append(p)
-	if not missing.is_empty():
-		await import_assets(Array(missing))
+		while efs.is_scanning() and Time.get_ticks_msec() < deadline:
+			await tree.process_frame
+		pending = _needs_import(paths)
+	else:
+		for p in paths:
+			if FileAccess.file_exists(p) and not needs_import(p):
+				efs.update_file(p)  # scripts, scenes, resources: just let the editor know
+	for i in range(0, pending.size(), IMPORT_BATCH):
+		if Time.get_ticks_msec() >= deadline:
+			break
+		await import_assets(Array(pending.slice(i, i + IMPORT_BATCH)))
 	var report: Array = []
 	for p in paths:
 		var entry := {"path": p, "exists": FileAccess.file_exists(p)}
@@ -287,6 +295,22 @@ func _refresh_filesystem(args: Dictionary) -> Dictionary:
 				entry["type"] = imported_type(p)
 		report.append(entry)
 	return ok({"scanned": true, "files": report})
+
+
+## Assets imported per step by refresh_filesystem.
+const IMPORT_BATCH := 8
+
+
+## The given assets that are new (no .import yet) or changed since they were last imported.
+static func _needs_import(paths: Array) -> PackedStringArray:
+	var out := PackedStringArray()
+	for p in paths:
+		if not FileAccess.file_exists(p) or not needs_import(p):
+			continue
+		var imp := str(p) + ".import"
+		if not FileAccess.file_exists(imp) or FileAccess.get_modified_time(p) > FileAccess.get_modified_time(imp):
+			out.append(p)
+	return out
 
 
 ## The resource type an imported asset loads as (from its .import file), or "".
