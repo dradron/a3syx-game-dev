@@ -438,6 +438,7 @@ func _build_ui() -> void:
 	_bar = bar
 	_build_voice_row(col)
 	_prompt.text_changed.connect(_update_send_button)
+	_prompt.text_changed.connect(_on_prompt_edited)
 	_stop_btn = _send_btn  # one button: send when idle, stop while running
 	_update_send_button()
 	_update_placeholder()
@@ -1324,6 +1325,73 @@ func _on_input_gui(event: InputEvent) -> void:
 			and (event.keycode == KEY_ENTER or event.keycode == KEY_KP_ENTER) and not event.shift_pressed:
 		_prompt.accept_event()
 		_send()
+		return
+	# Up / Down on the first / last line step through the messages sent in this chat.
+	if event is InputEventKey and event.pressed and not (event.shift_pressed or event.ctrl_pressed or event.alt_pressed or event.meta_pressed):
+		if event.keycode == KEY_UP and _prompt.get_caret_line() == 0 and _recall(-1):
+			_prompt.accept_event()
+		elif event.keycode == KEY_DOWN and _prompt.get_caret_line() == _prompt.get_line_count() - 1 and _recall(1):
+			_prompt.accept_event()
+
+
+# ---------------------------------------------------------------- earlier prompts (Up / Down)
+
+## Position while stepping through earlier prompts (-1 = not stepping) and the text that was
+## in the box before the first Up, restored after stepping past the newest prompt.
+var _recall_index := -1
+var _recall_draft := ""
+var _recall_setting := false
+
+
+## The user's own messages in this chat, oldest first (attached context left out).
+func sent_prompts() -> PackedStringArray:
+	var out := PackedStringArray()
+	if agent == null:
+		return out
+	for m in agent.history:
+		if m.get("role") != "user":
+			continue
+		var texts := PackedStringArray()
+		for b in m.get("content", []):
+			if typeof(b) == TYPE_DICTIONARY and b.get("type") == "text" and not b.has("_context"):
+				texts.append(str(b.get("text", "")))
+		var t := "\n\n".join(texts).strip_edges()
+		if t != "" and (out.is_empty() or out[-1] != t):
+			out.append(t)
+	return out
+
+
+## Steps to an older (-1) or newer (+1) prompt. Returns false when there is nothing to do,
+## so the key keeps its normal meaning.
+func _recall(step: int) -> bool:
+	var prompts := sent_prompts()
+	if prompts.is_empty():
+		return false
+	var idx := _recall_index
+	if idx == -1:
+		if step > 0:
+			return false
+		_recall_draft = _prompt.text
+		idx = prompts.size() - 1
+	else:
+		idx += step
+		if idx < 0:
+			return true  # already at the oldest one
+	var text := _recall_draft if idx >= prompts.size() else prompts[idx]
+	_recall_index = -1 if idx >= prompts.size() else idx
+	_recall_setting = true
+	_prompt.text = text
+	_recall_setting = false
+	_prompt.set_caret_line(_prompt.get_line_count() - 1 if step > 0 else 0)
+	_prompt.set_caret_column(_prompt.get_line(_prompt.get_caret_line()).length())
+	_update_send_button()
+	return true
+
+
+## Typing in the box ends stepping, so Up / Down move the cursor again.
+func _on_prompt_edited() -> void:
+	if not _recall_setting:
+		_recall_index = -1
 
 
 func _send(text: String = "", force_context: Array = []) -> void:

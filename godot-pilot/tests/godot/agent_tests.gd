@@ -51,6 +51,7 @@ func run(p: EditorPlugin) -> void:
 	await _test_history_window()
 	await _test_voice_plumbing()
 	await _test_stay_on_tab()
+	_test_prompt_recall()
 	await _test_continue_and_update_guard()
 	await _test_long_message_collapse()
 	await _test_fix_errors_flow()
@@ -876,3 +877,43 @@ func _test_stay_on_tab() -> void:
 	for i in 30:
 		await tree.process_frame
 	check(not plugin._tab_open, "a tab the user clicks in the top bar is respected")
+
+
+func _key(dock: Control, code: Key) -> void:
+	var ev := InputEventKey.new()
+	ev.keycode = code
+	ev.pressed = true
+	dock._on_input_gui(ev)
+
+
+func _test_prompt_recall() -> void:
+	print("\n-- Up / Down in the input box bring back earlier messages")
+	var dock: Control = plugin.dock
+	dock._new_chat()
+	dock.agent.history = [
+		{"role": "user", "content": [{"type": "text", "text": "first question"}]},
+		{"role": "assistant", "content": [{"type": "text", "text": "a"}]},
+		{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "x", "content": "ok"}]},
+		{"role": "user", "content": [{"type": "text", "text": "scene tree...", "_context": ["Scene"]}, {"type": "text", "text": "second\nquestion"}]},
+		{"role": "assistant", "content": [{"type": "text", "text": "b"}]},
+	]
+	dock._prompt.text = "my draft"
+	dock._prompt.set_caret_line(0)
+	_key(dock, KEY_UP)
+	check(dock._prompt.text == "second\nquestion", "Up shows the last message (without attached context)", dock._prompt.text)
+	dock._prompt.set_caret_line(0)
+	_key(dock, KEY_UP)
+	check(dock._prompt.text == "first question", "Up again shows the one before", dock._prompt.text)
+	_key(dock, KEY_UP)
+	check(dock._prompt.text == "first question", "Up stops at the oldest message")
+	_key(dock, KEY_DOWN)
+	check(dock._prompt.text == "second\nquestion", "Down goes forward again")
+	dock._prompt.set_caret_line(dock._prompt.get_line_count() - 1)
+	_key(dock, KEY_DOWN)
+	check(dock._prompt.text == "my draft", "Down past the newest brings back the draft", dock._prompt.text)
+	dock._prompt.text = "line one\nline two"
+	dock._prompt.set_caret_line(1)
+	_key(dock, KEY_UP)
+	check(dock._prompt.text == "line one\nline two", "Up inside a multi-line message just moves the cursor")
+	dock._prompt.text = ""
+	dock._new_chat()
