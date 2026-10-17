@@ -1611,6 +1611,24 @@ func _continue_run() -> void:
 var _addon_updated := false
 
 
+## refresh_filesystem found more new assets than the running editor imports safely: offer to
+## restart the editor, which imports them while it starts (the chat continues afterwards).
+var _import_restart_offered := -100000
+
+
+func offer_import_restart(count: String) -> void:
+	if Time.get_ticks_msec() - _import_restart_offered < 60000:
+		return  # already offered a moment ago
+	_import_restart_offered = Time.get_ticks_msec()
+	_messages.add_action_notice("%s new assets need importing. Godot imports this many most reliably while it starts: restart the editor to import them. The chat picks up where it left off." % count, "Restart editor", _restart_for_import)
+	_scroll_to_end()
+
+
+func _restart_for_import() -> void:
+	_save_chat()
+	EditorInterface.restart_editor(true)
+
+
 func on_addon_updated() -> void:
 	if _addon_updated:
 		return

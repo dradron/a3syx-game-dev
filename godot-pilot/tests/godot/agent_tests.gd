@@ -53,6 +53,7 @@ func run(p: EditorPlugin) -> void:
 	await _test_stay_on_tab()
 	_test_prompt_recall()
 	await _test_image_preview()
+	await _test_large_import()
 	await _test_continue_and_update_guard()
 	await _test_long_message_collapse()
 	await _test_fix_errors_flow()
@@ -943,3 +944,25 @@ func _test_image_preview() -> void:
 		(pp as Window).hide()
 	await plugin.get_tree().process_frame
 	dock._new_chat()
+
+
+func _test_large_import() -> void:
+	print("\n-- hundreds of new assets are left for an editor restart, not imported mid-session")
+	var dir := "res://pack_test/models"
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(dir))
+	var paths: Array = []
+	for i in 70:
+		var img := Image.create(8, 8, false, Image.FORMAT_RGBA8)
+		img.save_png(ProjectSettings.globalize_path(dir.path_join("p_%02d.png" % i)))
+		paths.append(dir.path_join("p_%02d.png" % i))
+	var t := Time.get_ticks_msec()
+	var r: Dictionary = await plugin.executor.execute("refresh_filesystem", {"paths": paths}, "mcp")
+	check(r.ok and str(r.result.get("not_imported", "")) == "70" and Time.get_ticks_msec() - t < 3000, "a large batch returns at once and says why", r.get("result"))
+	await plugin.get_tree().process_frame
+	var buttons: Array = plugin.dock._messages.find_children("*", "Button", true, false).filter(func(b: Node) -> bool: return (b as Button).text == "Restart editor")
+	check(buttons.size() == 1, "the chat offers to restart the editor", buttons.size())
+	var r2: Dictionary = await plugin.executor.execute("refresh_filesystem", {}, "mcp")
+	check(str(r2.result.get("not_imported", "")).begins_with("More than"), "without paths the new files are counted first", r2.get("result"))
+	for p in paths:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+	plugin.dock._new_chat()

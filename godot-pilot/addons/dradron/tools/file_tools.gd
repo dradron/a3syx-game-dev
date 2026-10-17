@@ -264,7 +264,18 @@ func _refresh_filesystem(args: Dictionary) -> Dictionary:
 	# importer right after a large batch of assets (dozens of models, large textures) was
 	# copied in and rescanned in one go. With paths, only those files are registered and
 	# imported, IMPORT_BATCH at a time, with the editor running normally in between.
-	var pending := _needs_import(paths)
+	var pending := _needs_import(paths) if not paths.is_empty() else _unimported_assets("res://", LARGE_IMPORT + 1)
+	# Hundreds of new assets at once (a whole asset pack copied in): Godot's import of that
+	# many files inside a running editor stalled for 50 minutes once, blocking the editor and
+	# the agent; the same files imported fine while the editor started. So the user is
+	# offered an editor restart instead of starting that import here.
+	if pending.size() > LARGE_IMPORT:
+		var how_many := str(pending.size()) if not paths.is_empty() else "More than %d" % LARGE_IMPORT
+		var dock: Variant = plugin.get("dock")
+		if dock != null and dock.has_method("offer_import_restart"):
+			dock.offer_import_restart.call_deferred(how_many)
+		return ok({"scanned": false, "not_imported": how_many, "files_listed": paths.size(),
+			"note": "%s new or changed assets are too many to import safely while the editor runs. The user has been offered a 'Restart editor' button in the chat; Godot imports them while it starts, and the chat continues afterwards. Tell the user this, and only continue with work that does not need these assets." % how_many})
 	var dirs_known := true
 	for p in pending:
 		if efs.get_filesystem_path(p.get_base_dir()) == null:
@@ -299,6 +310,28 @@ func _refresh_filesystem(args: Dictionary) -> Dictionary:
 
 ## Assets imported per step by refresh_filesystem.
 const IMPORT_BATCH := 8
+## More new assets than this are left for an editor restart (see _refresh_filesystem).
+const LARGE_IMPORT := 60
+
+
+## Asset files under `dir` that have no .import file yet (stops after `limit`). Used when no
+## paths are given, to tell a small rescan from one that would import hundreds of files.
+static func _unimported_assets(dir: String, limit: int) -> PackedStringArray:
+	var out := PackedStringArray()
+	var stack: Array[String] = [dir]
+	while not stack.is_empty() and out.size() < limit:
+		var d: String = stack.pop_back()
+		if FileAccess.file_exists(d.path_join(".gdignore")):
+			continue
+		for sub in DirAccess.get_directories_at(d):
+			if not sub.begins_with("."):
+				stack.append(d.path_join(sub))
+		for f in DirAccess.get_files_at(d):
+			if needs_import(f) and not FileAccess.file_exists(d.path_join(f) + ".import"):
+				out.append(d.path_join(f))
+				if out.size() >= limit:
+					break
+	return out
 
 
 ## The given assets that are new (no .import yet) or changed since they were last imported.
