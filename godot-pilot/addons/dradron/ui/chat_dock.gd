@@ -58,10 +58,12 @@ var _status_meta: Label
 var _tip: Label
 var _attach_row: HFlowContainer
 ## Messages typed while the agent works; each is sent when the previous run finishes.
-var _queue: Array[String] = []
+## Each item: {text, images (as in _images), chips (context keys)}: what was attached when the
+## message was queued goes with it.
+var _queue: Array[Dictionary] = []
 var _queue_box: VBoxContainer
 ## A queued message the user chose to "Send now": sent as soon as the stopped run ends.
-var _send_now := ""
+var _send_now: Dictionary = {}
 var _plus_btn: PlusButton
 var _usage_ring: Control
 var _usage_label: Label
@@ -1396,25 +1398,36 @@ func _on_prompt_edited() -> void:
 		_recall_index = -1
 
 
-func _send(text: String = "", force_context: Array = []) -> void:
+func _send(text: String = "", force_context: Array = [], queued: Dictionary = {}) -> void:
 	if _busy or agent.running:
-		_enqueue(text if text != "" else _prompt.text.strip_edges())
+		if queued.is_empty():
+			_enqueue(text if text != "" else _prompt.text.strip_edges())
+		else:
+			_queue.push_front(queued)
+			_refresh_queue()
 		return
 	if _addon_updated:
 		_messages.add_action_notice("Restart the editor first: Dradron was updated.", "Restart editor", func() -> void: EditorInterface.restart_editor(true), true)
 		_scroll_to_end()
 		return
-	if text == "":
-		text = _prompt.text.strip_edges()
 	var wanted: Array = force_context.duplicate()
-	for key in _chips:
-		if _chips[key] and not key in wanted:
-			wanted.append(key)
-	var images := _images.duplicate()
+	var images: Array
+	if not queued.is_empty():
+		text = str(queued.text)
+		wanted.append_array(queued.chips)
+		images = queued.images
+	else:
+		if text == "":
+			text = _prompt.text.strip_edges()
+		for key in _chips:
+			if _chips[key] and not key in wanted:
+				wanted.append(key)
+		images = _images.duplicate()
 	if text == "" and wanted.is_empty() and images.is_empty():
 		return
-	_prompt.text = ""
-	_clear_attachments()
+	if queued.is_empty():
+		_prompt.text = ""
+		_clear_attachments()
 	var ctx := await _gather_context(wanted)
 	var textures: Array = images.map(func(i: Dictionary) -> Texture2D: return i.texture)
 	if _render_to >= 0:
@@ -1662,47 +1675,68 @@ func _on_finished(reason: String) -> void:
 # ---------------------------------------------------------------- queued messages
 
 func _enqueue(text: String) -> void:
-	if text == "":
+	var chips: Array = []
+	for key in _chips:
+		if _chips[key]:
+			chips.append(key)
+	if text == "" and chips.is_empty() and _images.is_empty():
 		return
-	_queue.append(text)
+	# The pictures and context attached right now belong to this message.
+	_queue.append({"text": text, "images": _images.duplicate(), "chips": chips})
 	_prompt.text = ""
+	_clear_attachments()
 	_update_send_button()
 	_refresh_queue()
 
 
 ## A finished run sends the next queued message. Stop puts the queue back in the input box
-## so nothing typed is lost; after an error or the step limit it waits (Retry / Continue).
+## (text, pictures and context) so nothing is lost; after an error or the step limit it waits
+## (Retry / Continue).
 func _after_run_queue(reason: String) -> void:
-	if _send_now != "":
+	if not _send_now.is_empty():
 		# "Send now" stopped the run for this message; the rest of the queue keeps waiting.
 		var urgent := _send_now
-		_send_now = ""
-		_send.call_deferred(urgent)
+		_send_now = {}
+		_send.call_deferred("", [], urgent)
 		return
 	if _queue.is_empty():
 		return
 	if reason == "cancelled":
-		var parts := PackedStringArray(_queue)
+		var parts := PackedStringArray()
+		for item in _queue:
+			if str(item.text) != "":
+				parts.append(str(item.text))
+			for img in item.images:
+				if _images.size() < MAX_IMAGES:
+					_images.append(img)
+			for key in item.chips:
+				_chips[key] = true
+				for ci in CHIPS.size():
+					if str(CHIPS[ci][0]) == str(key):
+						_plus_btn.get_popup().set_item_checked(_plus_btn.get_popup().get_item_index(ci), true)
 		if _prompt.text.strip_edges() != "":
 			parts.append(_prompt.text.strip_edges())
 		_prompt.text = "\n\n".join(parts)
 		_queue.clear()
 		_refresh_queue()
+		_refresh_attach_row()
 		_update_send_button()
 		return
 	if reason in ["done", "refusal"]:
-		var next: String = _queue.pop_front()
+		var next: Dictionary = _queue.pop_front()
 		_refresh_queue()
-		_send.call_deferred(next)
+		_send.call_deferred("", [], next)
 
 
 func _refresh_queue() -> void:
 	if _queue_box == null:
 		return
 	for c in _queue_box.get_children():
+		_queue_box.remove_child(c)
 		c.queue_free()
 	_queue_box.visible = not _queue.is_empty()
 	for i in _queue.size():
+		var item: Dictionary = _queue[i]
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", int(6 * _scale))
 		var tag := Label.new()
@@ -1710,14 +1744,28 @@ func _refresh_queue() -> void:
 		tag.add_theme_font_size_override("font_size", int(12 * _scale))
 		tag.add_theme_color_override("font_color", Color(0.85, 0.6, 0.45))
 		row.add_child(tag)
+		# The message's own pictures, small; click one to see it large.
+		for img in item.images:
+			var thumb := TextureRect.new()
+			thumb.texture = img.texture
+			thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+			thumb.custom_minimum_size = Vector2(30, 20) * _scale
+			thumb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			ImagePreview.make_clickable(thumb, str(img.label))
+			row.add_child(thumb)
 		var text := Label.new()
-		text.text = _queue[i].replace("\n", " ")
+		var shown := str(item.text).replace("\n", " ")
+		var extras: Array = item.chips.map(func(k: Variant) -> String: return _chip_label(str(k)))
+		if not extras.is_empty():
+			shown += ("  " if shown != "" else "") + "+ " + ", ".join(extras)
+		text.text = shown if shown != "" else "(picture)"
 		text.clip_text = true
 		text.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		text.add_theme_font_size_override("font_size", int(12 * _scale))
 		text.add_theme_color_override("font_color", Color(1, 1, 1, 0.75))
-		text.tooltip_text = _queue[i]
+		text.tooltip_text = shown
 		row.add_child(text)
 		var now := Button.new()
 		now.flat = true
@@ -1740,18 +1788,26 @@ func _refresh_queue() -> void:
 		_queue_box.add_child(row)
 
 
+## The name a context chip shows ("Scene tree", "Selected nodes"...).
+func _chip_label(key: String) -> String:
+	for c in CHIPS:
+		if str(c[0]) == key:
+			return str(c[1])
+	return key
+
+
 ## Urgent follow-up: stops the run (work done so far is kept) and sends this message next.
 func _send_queued_now(index: int) -> void:
 	if index >= _queue.size():
 		return
-	var text: String = _queue[index]
+	var item: Dictionary = _queue[index]
 	_queue.remove_at(index)
 	_refresh_queue()
 	if _busy or agent.running:
-		_send_now = text
+		_send_now = item
 		_on_stop()
 	else:
-		_send(text)
+		_send("", [], item)
 
 
 func _unqueue(index: int) -> void:
@@ -2073,7 +2129,7 @@ func _new_chat() -> void:
 	_cards.clear()
 	_bubble = null
 	_queue.clear()
-	_send_now = ""
+	_send_now = {}
 	_render_from = 0
 	_render_to = -1
 	_earlier_note = null

@@ -659,6 +659,39 @@ func _test_dock_queue() -> void:
 	for i in 5:
 		await plugin.get_tree().process_frame
 	check(dock._prompt.text == "queued text" and dock._queue.is_empty(), "Stop returns queued messages to the input", dock._prompt.text)
+	# A picture attached while queueing goes with that message, not with whatever is sent next.
+	dock._prompt.text = ""
+	dock._new_chat()
+	dock._send("slow please")
+	until = Time.get_ticks_msec() + 5000
+	while not dock.agent.running and Time.get_ticks_msec() < until:
+		await plugin.get_tree().process_frame
+	var pic := Image.create(64, 48, false, Image.FORMAT_RGBA8)
+	pic.fill(Color(0.3, 0.5, 0.8))
+	dock._add_image(pic, "booster.png")
+	dock._send("fix booster or trail in here")
+	dock._send("add max 200% ship speed")
+	check(dock._queue.size() == 2 and dock._queue[0].images.size() == 1 and dock._queue[1].images.is_empty(), "the picture is queued with its own message", dock._queue.map(func(q: Dictionary) -> int: return q.images.size()))
+	check(dock._images.is_empty(), "the input box no longer holds the queued picture")
+	var row_thumbs: Array = dock._queue_box.find_children("*", "TextureRect", true, false)
+	check(row_thumbs.size() == 1, "the queued row shows its picture", row_thumbs.size())
+	var got_pic := false
+	until = Time.get_ticks_msec() + 30000
+	while not got_pic and Time.get_ticks_msec() < until:
+		await plugin.get_tree().process_frame
+		for m in dock.agent.history:
+			if m.role == "user":
+				var has_text := false
+				var has_img := false
+				for b in m.content:
+					has_text = has_text or (b.get("type") == "text" and str(b.text) == "fix booster or trail in here")
+					has_img = has_img or b.get("type") == "image"
+				if has_text and has_img:
+					got_pic = true
+	check(got_pic, "the queued message is sent together with its picture")
+	await _wait_idle(dock, 30000)
+	await _wait_idle(dock, 30000)
+	dock._new_chat()
 	# "Send now": an urgent queued message stops the run and goes out at once; the rest wait.
 	dock._new_chat()
 	dock._send("slow please")
@@ -679,7 +712,7 @@ func _test_dock_queue() -> void:
 					if b.get("type") == "text" and str(b.text) == "urgent: stop and do this":
 						urgent_sent = true
 	check(urgent_sent and Time.get_ticks_msec() - t_now < 8000, "Send now stops the run and sends the message at once", Time.get_ticks_msec() - t_now)
-	check(dock._queue == ["later please"] or dock._queue.is_empty(), "the other queued message keeps waiting (or follows after)", dock._queue)
+	check(dock._queue.map(func(q: Dictionary) -> String: return q.text) == ["later please"] or dock._queue.is_empty(), "the other queued message keeps waiting (or follows after)", dock._queue)
 	await _wait_idle(dock, 30000)
 	dock._prompt.text = ""
 	Settings.set_value("auto_approve", false)
