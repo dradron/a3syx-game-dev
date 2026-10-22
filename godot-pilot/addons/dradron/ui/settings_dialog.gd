@@ -122,6 +122,13 @@ func _build() -> void:
 	var updates_root := _page("Updates")
 
 	var grid := _section(root, "Model provider")
+	var scope_note := Label.new()
+	scope_note.text = "Provider and model are saved for this project only. API keys are shared by all projects."
+	scope_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	scope_note.add_theme_font_size_override("font_size", int(12 * _scale))
+	scope_note.add_theme_color_override("font_color", Color(1, 1, 1, 0.55))
+	root.add_child(scope_note)
+	root.move_child(scope_note, grid.get_index())
 	_provider = OptionButton.new()
 	for p in Settings.PROVIDERS:
 		_provider.add_item(PROVIDER_LABELS[p])

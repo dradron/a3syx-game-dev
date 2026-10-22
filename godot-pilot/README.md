@@ -78,6 +78,8 @@ Click the gear button in the dock to open the settings.
 
 API keys are stored in **Godot's editor settings for your user account**, never in the project folder, so they cannot end up in version control.
 
+The provider and model (and effort, and Ollama's context length and thinking) are remembered **per project**, in Godot's per-project editor data (`.godot/editor/`, not committed), so choosing a local model in one project leaves your other projects as they were. A project that has not chosen yet uses the last shared choice.
+
 ### Local models
 
 Ollama, or an OpenAI-compatible server on your own machine (such as LM Studio on `localhost`), gets a lean setup automatically, because local context windows are small:

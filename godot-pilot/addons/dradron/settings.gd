@@ -72,8 +72,23 @@ static func _es() -> EditorSettings:
 	return EditorInterface.get_editor_settings()
 
 
+## Chosen per project rather than for every project on the computer: which provider and model
+## a project uses (and the model's effort, local context and thinking). Stored with Godot's
+## per-project editor data (.godot/editor/project_metadata.cfg, never committed). A project
+## that has not chosen yet uses the shared value. API keys and the rest stay shared.
+const PROJECT_KEYS := [
+	"provider", "anthropic/model", "openai/model", "ollama/model", "claude_code/model",
+	"anthropic/effort", "ollama/context_length", "ollama/think",
+]
+const PROJECT_SECTION := "dradron"
+
+
 static func get_value(key: String) -> Variant:
 	var es := _es()
+	if key in PROJECT_KEYS:
+		var own: Variant = es.get_project_metadata(PROJECT_SECTION, key, null)
+		if own != null:
+			return own
 	var full := PREFIX + key
 	if es.has_setting(full):
 		return es.get_setting(full)
@@ -81,6 +96,9 @@ static func get_value(key: String) -> Variant:
 
 
 static func set_value(key: String, value: Variant) -> void:
+	if key in PROJECT_KEYS:
+		_es().set_project_metadata(PROJECT_SECTION, key, value)
+		return
 	_es().set_setting(PREFIX + key, value)
 
 

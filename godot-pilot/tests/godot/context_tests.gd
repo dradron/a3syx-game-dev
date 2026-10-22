@@ -27,6 +27,7 @@ func run(p: EditorPlugin) -> void:
 	await _test_guidelines()
 	_test_local_model_setup()
 	_test_text_tool_calls()
+	_test_per_project_model()
 	print("\n=== %d passed, %d failed ===" % [passes, failures.size()])
 	for f in failures:
 		print("FAILED: ", f)
@@ -234,3 +235,23 @@ func _test_text_tool_calls() -> void:
 	check(bare.calls.size() == 1 and bare.text == "", "a reply that is only a JSON tool call", bare)
 	var none: Dictionary = Base.parse_text_tool_calls("Use <function=not_a_tool> in your code.", tools)
 	check(none.calls.is_empty(), "unknown names are left as text")
+
+
+func _test_per_project_model() -> void:
+	print("\n-- provider and model are saved for this project, not for every project")
+	var es := EditorInterface.get_editor_settings()
+	var keep_global: Variant = es.get_setting("dradron/provider") if es.has_setting("dradron/provider") else null
+	es.set_project_metadata("dradron", "provider", null)
+	es.set_project_metadata("dradron", "ollama/model", null)
+	es.set_setting("dradron/provider", "claude_code")
+	check(Settings.provider() == "claude_code", "a project that has not chosen uses the shared choice")
+	Settings.set_value("provider", "ollama")
+	Settings.set_value("ollama/model", "qwen3.6:35b")
+	check(Settings.provider() == "ollama" and Settings.get_value("ollama/model") == "qwen3.6:35b", "choosing a provider applies to this project")
+	check(str(es.get_setting("dradron/provider")) == "claude_code", "the shared choice (other projects) is unchanged", es.get_setting("dradron/provider"))
+	Settings.set_value("tool_result_limit_kb", int(Settings.get_value("tool_result_limit_kb")))
+	check(es.has_setting("dradron/tool_result_limit_kb"), "other settings stay shared")
+	es.set_project_metadata("dradron", "provider", null)
+	es.set_project_metadata("dradron", "ollama/model", null)
+	if keep_global != null:
+		es.set_setting("dradron/provider", keep_global)
