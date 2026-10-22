@@ -3,6 +3,7 @@ extends "provider_base.gd"
 ## Ollama native chat API (POST /api/chat, newline-delimited JSON streaming, tools).
 
 var _call_counter := 0
+const DEFAULT_MAX_REPLY := 8192
 
 
 func id() -> String:
@@ -16,8 +17,10 @@ func build_body(system: String, messages: Array, tools: Array) -> Dictionary:
 	var options := {}
 	if config.has("temperature"):
 		options["temperature"] = float(config.temperature)
-	if int(config.get("max_tokens", 0)) > 0:
-		options["num_predict"] = int(config.max_tokens)
+	# Ollama keeps generating past the end of the context unless told to stop; a model stuck
+	# repeating itself once ran for 48 minutes. Unless the user set Max tokens, a reply is
+	# capped at DEFAULT_MAX_REPLY tokens (plenty for a whole script).
+	options["num_predict"] = int(config.max_tokens) if int(config.get("max_tokens", 0)) > 0 else DEFAULT_MAX_REPLY
 	if int(config.get("context_length", 0)) > 0:
 		options["num_ctx"] = int(config.context_length)
 	var body := {
@@ -126,6 +129,9 @@ func _line(line: String, state: Dictionary) -> void:
 		state.text += content
 		state.streamed = true
 		_emit_visible(state, false)
+		# Count everything the model writes, also a tool call written as text that is not shown,
+		# so the token counter keeps moving while it works.
+		stream_event.emit({"type": "tokens", "output": str(state.text).length() / 4})
 	for tc in msg.get("tool_calls", []) if typeof(msg.get("tool_calls")) == TYPE_ARRAY else []:
 		var fn: Dictionary = tc.get("function", {})
 		_call_counter += 1
@@ -142,6 +148,8 @@ func _line(line: String, state: Dictionary) -> void:
 		stream_event.emit({"type": "tool_start", "id": call.id, "name": call.name})
 	if ev.get("done", false):
 		state.done_reason = str(ev.get("done_reason", ""))
+		if ev.has("eval_count"):
+			stream_event.emit({"type": "tokens", "output": int(ev.eval_count)})
 
 
 ## Streams the reply up to where a tool call written as text starts (that part is never shown).
@@ -164,6 +172,13 @@ func _emit_visible(state: Dictionary, final: bool) -> void:
 func _finish_text(state: Dictionary, tools: Array) -> void:
 	_emit_visible(state, true)
 	if not state.calls.is_empty() or text_call_start(state.text) == -1 and not str(state.text).strip_edges().begins_with("{") and not str(state.text).strip_edges().begins_with("```"):
+		return
+	if state.done_reason == "length":
+		# Cut off at the reply limit: a tool call written as text is incomplete (half a script,
+		# say) and must not run. The visible part stays; the loop reports the cut-off.
+		var cut := text_call_start(state.text)
+		if cut != -1:
+			state.text = str(state.text).substr(0, cut).strip_edges()
 		return
 	var parsed := parse_text_tool_calls(state.text, tools)
 	if parsed.calls.is_empty():

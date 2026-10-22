@@ -194,6 +194,18 @@ func _test_local_model_setup() -> void:
 	var Ollama = load("res://addons/dradron/agent/providers/ollama_provider.gd")
 	var body: Dictionary = Ollama.new({"model": "m", "context_length": 32768}).build_body("sys", [], [])
 	check(int(body.options.get("num_ctx", 0)) == 32768, "Ollama is told the context length (num_ctx)", body.options)
+	check(int(body.options.get("num_predict", 0)) == 8192, "a local reply is capped (a looping model cannot run forever)", body.options)
+	var capped = Ollama.new({"model": "m"})
+	var st := {"text": "Writing it now.
+<function=write_file>
+<parameter=path>
+res://a.gd
+</parameter>
+<parameter=content>
+extends Node
+func _ready():", "emitted": 0, "calls": [], "done_reason": "length", "error": "", "streamed": true}
+	capped._finish_text(st, plugin.registry.list_all())
+	check(st.calls.is_empty() and st.text == "Writing it now.", "a tool call cut off at the limit is not run", st)
 	check(AgentLoop.result_limit_bytes() == 8 * 1024, "tool results are capped at 8 KB for a local model", AgentLoop.result_limit_bytes())
 	check(Settings.local_context_chars() == 32768 * 2, "compaction budget follows the context length")
 	Settings.set_value("provider", "openai")
