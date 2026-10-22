@@ -26,6 +26,7 @@ func run(p: EditorPlugin) -> void:
 	_test_tool_list_size()
 	await _test_guidelines()
 	_test_local_model_setup()
+	_test_text_tool_calls()
 	print("\n=== %d passed, %d failed ===" % [passes, failures.size()])
 	for f in failures:
 		print("FAILED: ", f)
@@ -204,3 +205,20 @@ func _test_local_model_setup() -> void:
 	check(not Settings.is_local_model() and reg.list().size() == cloud_count, "cloud providers are unchanged")
 	Settings.set_value("provider", keep_provider)
 	Settings.set_value("tools/profile", keep_profile)
+
+
+func _test_text_tool_calls() -> void:
+	print("\n-- tool calls a local model writes as text are recognised")
+	var Base = load("res://addons/dradron/agent/providers/provider_base.gd")
+	var tools: Array = plugin.registry.list_all()
+	# Exactly what qwen3-coder wrote in the chat (no opening <tool_call>).
+	var seen: Dictionary = Base.parse_text_tool_calls("First, I'll check what files we have in the project:\n\n<function=list_files>\n</function>\n</tool_call>", tools)
+	check(seen.calls.size() == 1 and seen.calls[0].name == "list_files" and seen.text == "First, I'll check what files we have in the project:", "Qwen3-Coder XML call without the opening tag", seen)
+	var xml: Dictionary = Base.parse_text_tool_calls("<tool_call>\n<function=add_node>\n<parameter=type>\nSprite2D\n</parameter>\n<parameter=properties>\n{\"position\": [10, 20]}\n</parameter>\n</function>\n</tool_call>", tools)
+	check(xml.calls.size() == 1 and xml.calls[0].input.type == "Sprite2D" and typeof(xml.calls[0].input.properties) == TYPE_DICTIONARY, "XML parameters follow the tool's schema (text stays text, objects are parsed)", xml)
+	var js: Dictionary = Base.parse_text_tool_calls("Let me look.\n<tool_call>\n{\"name\": \"read_file\", \"arguments\": {\"path\": \"res://main.gd\"}}\n</tool_call>", tools)
+	check(js.calls.size() == 1 and js.calls[0].input.path == "res://main.gd" and js.text == "Let me look.", "Hermes-style JSON call", js)
+	var bare: Dictionary = Base.parse_text_tool_calls("```json\n{\"name\": \"get_project_info\", \"arguments\": {}}\n```", tools)
+	check(bare.calls.size() == 1 and bare.text == "", "a reply that is only a JSON tool call", bare)
+	var none: Dictionary = Base.parse_text_tool_calls("Use <function=not_a_tool> in your code.", tools)
+	check(none.calls.is_empty(), "unknown names are left as text")

@@ -269,3 +269,82 @@ static func clean_block(block: Dictionary) -> Dictionary:
 		if not str(k).begins_with("_"):
 			out[k] = block[k]
 	return out
+
+
+# ---------------------------------------------------------------- tool calls written as text
+# Local models sometimes write a tool call into their reply instead of returning it as a tool
+# call (Ollama's parser then misses it and the reply looks finished). These are recognised and
+# turned into real tool calls; only names of tools that were offered are accepted.
+
+## Where a text tool call starts in `text`, or -1.
+static func text_call_start(text: String) -> int:
+	var best := -1
+	for marker in ["<tool_call", "<function="]:
+		var i := text.find(marker)
+		if i != -1 and (best == -1 or i < best):
+			best = i
+	return best
+
+
+## Returns {text: the reply without the tool calls, calls: [{name, input}]}.
+static func parse_text_tool_calls(text: String, tools: Array) -> Dictionary:
+	var schemas := {}
+	for t in tools:
+		schemas[str(t.name)] = t.get("input_schema", {})
+	var calls: Array = []
+	# Qwen3-Coder style: <function=name> <parameter=key>value</parameter> ... </function>
+	var fn_re := RegEx.create_from_string("(?s)<function=([A-Za-z0-9_-]+)>(.*?)(?:</function>|$)")
+	var param_re := RegEx.create_from_string("(?s)<parameter=([A-Za-z0-9_-]+)>(.*?)(?:</parameter>|(?=<parameter=)|$)")
+	for m in fn_re.search_all(text):
+		var name := m.get_string(1)
+		if not schemas.has(name):
+			continue
+		var props: Dictionary = schemas[name].get("properties", {})
+		var input := {}
+		for pm in param_re.search_all(m.get_string(2)):
+			var key := pm.get_string(1)
+			input[key] = _text_param_value(pm.get_string(2), props.get(key, {}))
+		calls.append({"name": name, "input": input})
+	# Hermes / Qwen JSON style: <tool_call>{"name": ..., "arguments": {...}}</tool_call>
+	if calls.is_empty():
+		var json_re := RegEx.create_from_string("(?s)<tool_call>[ \t\r\n]*([{].*?[}])[ \t\r\n]*(?:</tool_call>|$)")
+		for m in json_re.search_all(text):
+			var c := _json_call(m.get_string(1), schemas)
+			if not c.is_empty():
+				calls.append(c)
+	var cut := text_call_start(text)
+	# A reply that is nothing but a JSON tool call (optionally in a ```json block).
+	if calls.is_empty():
+		var body := text.strip_edges().trim_prefix("```json").trim_prefix("```").trim_suffix("```").strip_edges()
+		if body.begins_with("{") and body.ends_with("}"):
+			var c2 := _json_call(body, schemas)
+			if not c2.is_empty():
+				calls.append(c2)
+				cut = 0
+	if calls.is_empty():
+		return {"text": text, "calls": []}
+	return {"text": text.substr(0, cut).strip_edges() if cut >= 0 else text, "calls": calls}
+
+
+static func _json_call(json_text: String, schemas: Dictionary) -> Dictionary:
+	var d: Variant = JSON.parse_string(json_text)
+	if typeof(d) != TYPE_DICTIONARY or not schemas.has(str(d.get("name", ""))):
+		return {}
+	var args: Variant = d.get("arguments", d.get("parameters", {}))
+	if typeof(args) == TYPE_STRING:
+		args = JSON.parse_string(args)
+	return {"name": str(d.name), "input": args if typeof(args) == TYPE_DICTIONARY else {}}
+
+
+## A <parameter> value as the tool expects it: text stays text, anything else is read as JSON.
+static func _text_param_value(raw: String, prop: Dictionary) -> Variant:
+	var v := raw.trim_prefix("\n").trim_suffix("\n")
+	var kind := str(prop.get("type", "string"))
+	if kind == "string":
+		return v
+	var parsed: Variant = JSON.parse_string(v.strip_edges())
+	if parsed == null and v.strip_edges() != "null":
+		return v.strip_edges()
+	if kind == "integer" and typeof(parsed) == TYPE_FLOAT:
+		return int(parsed)
+	return parsed

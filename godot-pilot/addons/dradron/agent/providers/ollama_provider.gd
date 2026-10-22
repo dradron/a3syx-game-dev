@@ -78,13 +78,14 @@ func send(tree: SceneTree, system: String, messages: Array, tools: Array) -> Dic
 	if str(config.get("model", "")) == "":
 		return result_error("No Ollama model is set. Choose one in Dradron settings (use \"Fetch models\").")
 	var url := join_url(str(config.get("base_url", "http://localhost:11434")), "/api/chat")
-	var state := {"text": "", "calls": [], "done_reason": "", "error": "", "streamed": false}
+	var state := {"text": "", "emitted": 0, "calls": [], "done_reason": "", "error": "", "streamed": false}
 	var lines := LineBuffer.new()
 	var on_chunk := func(bytes: PackedByteArray) -> void:
 		for line in lines.feed(bytes):
 			_line(line, state)
 	var r := await http_stream(tree, HTTPClient.METHOD_POST, url, PackedStringArray(["Content-Type: application/json"]), JsonConvert.stringify(build_body(system, messages, tools)), on_chunk)
 	_line(lines.flush(), state)
+	_finish_text(state, tools)
 	var message := _assemble(state)
 	if r.cancelled:
 		var res := result_error("Cancelled")
@@ -116,7 +117,7 @@ func _line(line: String, state: Dictionary) -> void:
 	if content != "":
 		state.text += content
 		state.streamed = true
-		stream_event.emit({"type": "text", "text": content})
+		_emit_visible(state, false)
 	for tc in msg.get("tool_calls", []) if typeof(msg.get("tool_calls")) == TYPE_ARRAY else []:
 		var fn: Dictionary = tc.get("function", {})
 		_call_counter += 1
@@ -133,6 +134,40 @@ func _line(line: String, state: Dictionary) -> void:
 		stream_event.emit({"type": "tool_start", "id": call.id, "name": call.name})
 	if ev.get("done", false):
 		state.done_reason = str(ev.get("done_reason", ""))
+
+
+## Streams the reply up to where a tool call written as text starts (that part is never shown).
+## A trailing "<..." that could be the start of one is held back until it is clear.
+func _emit_visible(state: Dictionary, final: bool) -> void:
+	var text: String = state.text
+	var end := text_call_start(text)
+	if end == -1:
+		end = text.length()
+		var lt := text.rfind("<")
+		if not final and lt != -1 and lt >= text.length() - 12 and text.find(">", lt) == -1:
+			end = lt
+	if end > int(state.emitted):
+		stream_event.emit({"type": "text", "text": text.substr(state.emitted, end - int(state.emitted))})
+		state.emitted = end
+
+
+## End of the reply: show any held-back text, and turn tool calls written as text into real
+## ones when the model returned none the normal way.
+func _finish_text(state: Dictionary, tools: Array) -> void:
+	_emit_visible(state, true)
+	if not state.calls.is_empty() or text_call_start(state.text) == -1 and not str(state.text).strip_edges().begins_with("{") and not str(state.text).strip_edges().begins_with("```"):
+		return
+	var parsed := parse_text_tool_calls(state.text, tools)
+	if parsed.calls.is_empty():
+		if int(state.emitted) < str(state.text).length():
+			stream_event.emit({"type": "text", "text": str(state.text).substr(state.emitted)})
+		return
+	state.text = parsed.text
+	for c in parsed.calls:
+		_call_counter += 1
+		var call := {"id": "ollama_call_%d_%d" % [Time.get_ticks_msec(), _call_counter], "name": c.name, "input": c.input}
+		state.calls.append(call)
+		stream_event.emit({"type": "tool_start", "id": call.id, "name": call.name})
 
 
 func _assemble(state: Dictionary) -> Dictionary:
