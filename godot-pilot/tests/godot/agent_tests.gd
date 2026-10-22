@@ -56,6 +56,7 @@ func run(p: EditorPlugin) -> void:
 	await _test_large_import()
 	await _test_watchdog()
 	await _test_provider_switch_routing()
+	await _test_dead_run_recovery()
 	await _test_continue_and_update_guard()
 	await _test_long_message_collapse()
 	await _test_fix_errors_flow()
@@ -1087,4 +1088,34 @@ func _test_provider_switch_routing() -> void:
 	check(not dock.agent.claude_code._is_alive(), "Claude Code was not started")
 	server.stop()
 	Settings.set_value("provider", keep_provider)
+	dock._new_chat()
+
+
+func _test_dead_run_recovery() -> void:
+	print("\n-- a run that stopped on an error is ended, and Stop always works")
+	var dock: Control = plugin.dock
+	var tree := plugin.get_tree()
+	dock._new_chat()
+	# A run whose code died: marked running, waiting for nothing.
+	dock._set_running(true)
+	dock.agent.running = true
+	dock.agent.awaiting = false
+	dock._run_started = Time.get_ticks_msec() - 9000
+	var until := Time.get_ticks_msec() + 15000
+	while dock.agent.running and Time.get_ticks_msec() < until:
+		await tree.process_frame
+	var buttons: Array = dock._messages.find_children("*", "Button", true, false).filter(func(b: Node) -> bool: return (b as Button).text == "Continue")
+	check(not dock.agent.running and not dock._busy and buttons.size() >= 1, "a dead run is ended within seconds and offers Continue", [dock.agent.running, buttons.size()])
+	# A run stuck in a wait that Stop cannot reach.
+	dock._new_chat()
+	dock._set_running(true)
+	dock.agent.running = true
+	dock.agent.awaiting = true
+	dock._run_started = Time.get_ticks_msec()
+	var t := Time.get_ticks_msec()
+	dock._on_stop()
+	until = Time.get_ticks_msec() + 8000
+	while dock.agent.running and Time.get_ticks_msec() < until:
+		await tree.process_frame
+	check(not dock.agent.running and Time.get_ticks_msec() - t < 5000, "Stop ends a stuck run within a few seconds", Time.get_ticks_msec() - t)
 	dock._new_chat()

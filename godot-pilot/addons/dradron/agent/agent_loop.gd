@@ -66,6 +66,9 @@ var _system_prompt := ""
 var compact_cutoff := 0
 ## Tool list for the current user turn; fixed during the turn so prompt caching holds.
 var _turn_tools: Array = []
+## True while the run legitimately waits (for the model, a tool or an approval). A run that is
+## `running` but not waiting for several seconds has stopped on an error (see chat_dock.gd).
+var awaiting := false
 
 
 func _init(p_registry: RefCounted, p_executor: RefCounted, p_tree: SceneTree) -> void:
@@ -151,6 +154,7 @@ func run(content: Array) -> void:
 	_turn_tools = registry.list()
 	var provider_id := Settings.provider()
 	if provider_id == "claude_code":
+		awaiting = true
 		await _run_claude_code(content)
 		return
 	# Another provider is chosen: end a Claude Code session left from earlier messages, so
@@ -178,7 +182,9 @@ func run(content: Array) -> void:
 		iteration += 1
 		_new_reply_tokens()
 		turn_started.emit()
+		awaiting = true
 		var resp: Dictionary = await _send_with_retry()
+		awaiting = false
 		if _cancel or resp.get("cancelled", false):
 			_keep_partial(resp.get("message", {}))
 			reason = "cancelled"
@@ -216,7 +222,9 @@ func run(content: Array) -> void:
 				if tu.has("_input_error"):
 					r = {"ok": false, "result": null, "error": str(tu._input_error)}
 				else:
+					awaiting = true
 					r = await executor.execute(str(tu.name), tu.get("input", {}), "chat", str(tu.id))
+					awaiting = false
 			tool_call_result.emit(str(tu.id), r)
 			results.append(tool_result_block(str(tu.id), str(tu.name), r))
 		history.append({"role": "user", "content": results})
@@ -312,7 +320,19 @@ func _count_text(t: String) -> void:
 		output_tokens.emit(_tok_chars / 4, true)
 
 
+## Ends a run whose code stopped unexpectedly (a script error leaves `running` set with nothing
+## left to finish it; the dock detects that with `awaiting`). Same end as a normal run.
+func force_end(reason: String) -> void:
+	if not running:
+		return
+	if _provider != null:
+		_provider.cancel()
+	claude_code.cancel()
+	_end(reason)
+
+
 func _end(reason: String) -> void:
+	awaiting = false
 	if _provider != null and _provider.stream_event.is_connected(_on_stream_event):
 		_provider.stream_event.disconnect(_on_stream_event)
 	_provider = null
@@ -366,6 +386,9 @@ func _send_watched(messages: Array, tools: Array) -> Dictionary:
 			_provider.cancel()
 			return {"ok": false, "error": "The model stopped answering (no data for %d s). Press Retry to try again." % (quiet_limit / 1000), "retryable": false, "status": 0, "retry_after": 0.0}
 		await tree.process_frame
+	# A provider whose code failed hands back nothing; using that as a reply would stop the run.
+	if typeof(box.resp) != TYPE_DICTIONARY or (box.resp as Dictionary).is_empty():
+		return {"ok": false, "error": "The model's reply could not be read (see the Output panel for details). Press Retry to try again.", "retryable": false, "status": 0, "retry_after": 0.0}
 	return box.resp
 
 

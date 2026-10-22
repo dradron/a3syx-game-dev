@@ -712,8 +712,35 @@ func focus_prompt() -> void:
 		_prompt.grab_focus()
 
 
+func _force_stop_if_still_running(serial: int) -> void:
+	if agent != null and agent.running and serial == _run_serial:
+		agent.force_end("cancelled")
+
+
+## A run that is marked running but waits for nothing has stopped on a script error: end it
+## so the chat does not show "working" forever, and offer Continue.
+var _dead_since := 0
+const DEAD_RUN_MS := 8000
+
+
+func _check_dead_run() -> void:
+	if agent.awaiting or Time.get_ticks_msec() - _run_started < DEAD_RUN_MS:
+		_dead_since = 0
+		return
+	if _dead_since == 0:
+		_dead_since = Time.get_ticks_msec()
+	elif Time.get_ticks_msec() - _dead_since > DEAD_RUN_MS:
+		_dead_since = 0
+		agent.force_end("error")
+		_messages.add_action_notice("The run stopped because of an error (see the Output panel for details).", "Continue", _continue_run, true)
+		_scroll_to_end()
+
+
 func _process(_delta: float) -> void:
 	if agent == null or not agent.running:
+		return
+	_check_dead_run()
+	if not agent.running:
 		return
 	var elapsed := (Time.get_ticks_msec() - _run_started) / 1000
 	_spinner.text = SPINNER[(Time.get_ticks_msec() / 90) % SPINNER.size()]
@@ -1454,7 +1481,13 @@ func _send(text: String = "", force_context: Array = [], queued: Dictionary = {}
 	_update_placeholder()
 
 
+## Counts runs, so a delayed action (the forced Stop) only affects the run it was meant for.
+var _run_serial := 0
+
+
 func _set_running(on: bool) -> void:
+	if on and not _busy:
+		_run_serial += 1
 	_busy = on
 	_model_select.disabled = on
 	_new_btn.disabled = on
@@ -1471,6 +1504,9 @@ func _set_running(on: bool) -> void:
 
 func _on_stop() -> void:
 	agent.cancel()
+	# Stop always ends the run: if this run has not ended a few seconds later, it is ended by
+	# force (only this run: a queued message may start a new one meanwhile).
+	get_tree().create_timer(3.0).timeout.connect(_force_stop_if_still_running.bind(_run_serial))
 	ToolGroup.stop_running()  # a command a tool is waiting on (export, shell) ends now too
 	for card in _cards.values():
 		if is_instance_valid(card) and card.is_awaiting() and card.source != "mcp":
