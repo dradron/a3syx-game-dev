@@ -1296,6 +1296,9 @@ func _on_model_selected(index: int) -> void:
 
 
 func _on_settings_saved() -> void:
+	_active_model = ""  # the label must not show the previous provider's model
+	if Settings.provider() != "claude_code" and not agent.running:
+		agent.claude_code.stop()  # switched away from the Claude subscription
 	_refresh_models()
 	_auto_approve.set_pressed_no_signal(bool(Settings.get_value("auto_approve")))
 	_apply_text_size()

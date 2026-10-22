@@ -55,6 +55,7 @@ func run(p: EditorPlugin) -> void:
 	await _test_image_preview()
 	await _test_large_import()
 	await _test_watchdog()
+	await _test_provider_switch_routing()
 	await _test_continue_and_update_guard()
 	await _test_long_message_collapse()
 	await _test_fix_errors_flow()
@@ -1036,3 +1037,54 @@ func _test_watchdog() -> void:
 	t = Time.get_ticks_msec()
 	var r2: Dictionary = await loop._send_watched([], [])
 	check(r2.get("cancelled", false) and Time.get_ticks_msec() - t < 2000, "Stop ends the wait even if the request never returns", r2)
+
+
+func _test_provider_switch_routing() -> void:
+	print("\n-- switching to Ollama sends messages to Ollama only")
+	var tree := plugin.get_tree()
+	var server := TCPServer.new()
+	var port := 47900
+	while server.listen(port, "127.0.0.1") != OK and port < 47950:
+		port += 1
+	var keep_provider: Variant = Settings.get_value("provider")
+	Settings.set_value("provider", "ollama")
+	Settings.set_value("ollama/base_url", "http://localhost:%d" % port)
+	Settings.set_value("ollama/model", "switch-test-model")
+	var dock: Control = plugin.dock
+	dock._new_chat()
+	# A Claude Code session left from earlier messages (a stand-in process here).
+	var stand_in := OS.create_process("ping", ["-n", "60", "127.0.0.1"] if OS.get_name() == "Windows" else ["-c", "60", "127.0.0.1"], false)
+	dock.agent.claude_code._pid = stand_in
+	check(dock.agent.claude_code._is_alive(), "(a leftover Claude Code session is running)")
+	dock._on_settings_saved()
+	check(not dock.agent.claude_code._is_alive() and not OS.is_process_running(stand_in), "switching to another provider ends the leftover Claude Code session")
+	dock._send("hello local model")
+	var request := ""
+	var until := Time.get_ticks_msec() + 10000
+	var peer: StreamPeerTCP = null
+	while Time.get_ticks_msec() < until and request.find("\r\n\r\n") == -1:
+		await tree.process_frame
+		if peer == null and server.is_connection_available():
+			peer = server.take_connection()
+		if peer != null:
+			peer.poll()
+			if peer.get_available_bytes() > 0:
+				request += peer.get_utf8_string(peer.get_available_bytes())
+	until = Time.get_ticks_msec() + 3000
+	while peer != null and Time.get_ticks_msec() < until and not request.contains("switch-test-model"):
+		await tree.process_frame
+		peer.poll()
+		if peer.get_available_bytes() > 0:
+			request += peer.get_utf8_string(peer.get_available_bytes())
+	check(request.begins_with("POST /api/chat") and request.contains("\"model\":\"switch-test-model\""), "the message goes to Ollama's /api/chat with the chosen model", request.left(120))
+	if peer != null:
+		var reply := "{\"message\":{\"role\":\"assistant\",\"content\":\"Hi from Ollama\"},\"done\":false}\n{\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true,\"done_reason\":\"stop\"}\n"
+		peer.put_data(("HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % reply.to_utf8_buffer().size() + reply).to_utf8_buffer())
+		peer.disconnect_from_host()
+	await _wait_idle(dock, 10000)
+	var last: Dictionary = dock.agent.history[-1] if not dock.agent.history.is_empty() else {}
+	check(str(last.get("provider", "")) == "ollama" and str(last.get("model", "")) == "switch-test-model", "the reply is recorded as Ollama's", [last.get("provider"), last.get("model")])
+	check(not dock.agent.claude_code._is_alive(), "Claude Code was not started")
+	server.stop()
+	Settings.set_value("provider", keep_provider)
+	dock._new_chat()

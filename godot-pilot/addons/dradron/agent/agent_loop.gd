@@ -153,6 +153,9 @@ func run(content: Array) -> void:
 	if provider_id == "claude_code":
 		await _run_claude_code(content)
 		return
+	# Another provider is chosen: end a Claude Code session left from earlier messages, so
+	# nothing of Claude keeps running while e.g. a local model answers.
+	claude_code.stop()
 	if provider_id == "anthropic" and str(Settings.get_value("anthropic/api_key")) == "":
 		notice.emit("Set your Anthropic API key in Dradron settings (gear button).", true)
 		_end("error")
