@@ -18,6 +18,8 @@ func build_body(system: String, messages: Array, tools: Array) -> Dictionary:
 		options["temperature"] = float(config.temperature)
 	if int(config.get("max_tokens", 0)) > 0:
 		options["num_predict"] = int(config.max_tokens)
+	if int(config.get("context_length", 0)) > 0:
+		options["num_ctx"] = int(config.context_length)
 	var body := {
 		"model": str(config.get("model", "")),
 		"stream": true,

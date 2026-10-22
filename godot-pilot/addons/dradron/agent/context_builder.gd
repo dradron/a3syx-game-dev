@@ -125,11 +125,11 @@ static func estimate(m: Dictionary) -> int:
 
 
 ## Index of the first message to keep in full when compacting, or `current` when not needed.
-static func next_cutoff(history: Array, current: int) -> int:
+static func next_cutoff(history: Array, current: int, budget_chars: int = COMPACT_AT_CHARS) -> int:
 	var total := 0
 	for i in history.size():
 		total += estimate(history[i]) if i >= current else estimate(compact_message(history[i]))
-	if total < COMPACT_AT_CHARS:
+	if total < budget_chars:
 		return current
 	var turns := 0
 	for i in range(history.size() - 1, -1, -1):

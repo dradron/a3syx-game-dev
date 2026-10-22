@@ -22,6 +22,13 @@ signal stream_event(event: Dictionary)
 
 const CONNECT_TIMEOUT_MS := 30000
 const IDLE_TIMEOUT_MS := 180000
+## A local model can take minutes before its first word: loading into memory, then reading a
+## long request partly on the CPU. It is slow, not stuck, so it gets much longer.
+const LOCAL_IDLE_TIMEOUT_MS := 600000
+
+
+func idle_timeout_ms() -> int:
+	return LOCAL_IDLE_TIMEOUT_MS if bool(config.get("local", false)) else IDLE_TIMEOUT_MS
 
 var config: Dictionary = {}
 var _cancelled := false
@@ -99,7 +106,10 @@ func http_stream(tree: SceneTree, method: int, url: String, headers: PackedStrin
 	_client = HTTPClient.new()
 	var client := _client
 	var tls: TLSOptions = TLSOptions.client() if u.tls else null
-	var err := client.connect_to_host(u.host, u.port, tls)
+	# "localhost" can resolve to IPv6 (::1) first, while local servers such as Ollama listen on
+	# 127.0.0.1 only; Godot does not fall back, so connect to 127.0.0.1 directly.
+	var host: String = "127.0.0.1" if str(u.host).to_lower() == "localhost" else str(u.host)
+	var err := client.connect_to_host(host, u.port, tls)
 	if err != OK:
 		out.error = "Cannot connect to %s: %s" % [u.host, error_string(err)]
 		return out
@@ -150,8 +160,8 @@ func http_stream(tree: SceneTree, method: int, url: String, headers: PackedStrin
 			return _cancelled_result(out)
 		if got_any:
 			last_data = Time.get_ticks_msec()
-		elif Time.get_ticks_msec() - last_data > IDLE_TIMEOUT_MS:
-			out.error = "The response stream stalled for %d s" % (IDLE_TIMEOUT_MS / 1000)
+		elif Time.get_ticks_msec() - last_data > idle_timeout_ms():
+			out.error = "The response stream stalled for %d s" % (idle_timeout_ms() / 1000)
 			client.close()
 			return out
 		else:

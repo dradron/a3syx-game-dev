@@ -24,6 +24,9 @@ const DEFAULTS := {
 	"ollama/base_url": "http://localhost:11434",
 	"ollama/model": "",
 	"ollama/max_tokens": 0,
+	## Context window asked of Ollama (num_ctx). Ollama's own default is far smaller than one
+	## Dradron request, which would be cut off silently.
+	"ollama/context_length": 32768,
 	"claude_code/path": "",
 	"claude_code/model": "sonnet",
 	"claude_code/resolved_models": {},
@@ -82,6 +85,25 @@ static func set_value(key: String, value: Variant) -> void:
 static func provider() -> String:
 	var p := str(get_value("provider"))
 	return p if p in PROVIDERS else "anthropic"
+
+
+## True for a model running on this computer (Ollama, or an OpenAI-compatible server such as
+## LM Studio on localhost). Such models get a lean setup: fewer tools sent, a smaller context
+## budget and shorter tool results (see tool_registry.gd and agent_loop.gd).
+static func is_local_model() -> bool:
+	var p := provider()
+	if p == "ollama":
+		return true
+	if p == "openai":
+		var url := str(get_value("openai/base_url")).to_lower()
+		return url.contains("localhost") or url.contains("127.0.0.1") or url.contains("[::1]")
+	return false
+
+
+## Characters of conversation a local model can take (about 4 per token, half the window, so
+## the instructions, tools and the reply still fit).
+static func local_context_chars() -> int:
+	return int(get_value("ollama/context_length")) * 4 / 2
 
 
 static func provider_value(key: String) -> Variant:

@@ -115,14 +115,24 @@ static func group_mode(group_id: String) -> String:
 	return "auto"
 
 
+## Core groups a local model does without (they stay reachable through find_tools): each listed
+## tool costs context that a small local window cannot spare.
+const LOCAL_SKIP := ["git", "web", "editor", "vision"]
+
+
 func is_group_listed(group: RefCounted) -> bool:
-	if str(Settings.get_value("tools/profile")) == PROFILE_ALL or group.is_core():
+	if str(Settings.get_value("tools/profile")) == PROFILE_ALL:
 		return true
-	match group_mode(group.group_id()):
-		"on":
-			return true
-		"off":
-			return false
+	var mode := group_mode(group.group_id())
+	if mode == "on":
+		return true
+	if mode == "off" and not group.is_core():
+		return false
+	if Settings.is_local_model():
+		# Lean set for local models: the core groups only, minus a few.
+		return group.is_core() and not group.group_id() in LOCAL_SKIP
+	if group.is_core():
+		return true
 	return group.is_relevant(project_classes())
 
 

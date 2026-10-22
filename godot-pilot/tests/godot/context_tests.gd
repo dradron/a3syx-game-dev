@@ -25,6 +25,7 @@ func run(p: EditorPlugin) -> void:
 	_test_compaction()
 	_test_tool_list_size()
 	await _test_guidelines()
+	_test_local_model_setup()
 	print("\n=== %d passed, %d failed ===" % [passes, failures.size()])
 	for f in failures:
 		print("FAILED: ", f)
@@ -171,3 +172,35 @@ func _test_tool_list_size() -> void:
 		if d.description.length() > 420:
 			longest += "%s (%d) " % [d.name, d.description.length()]
 	check(longest == "", "tool descriptions stay short", longest)
+
+
+func _test_local_model_setup() -> void:
+	print("\n-- local models (Ollama) get a lean setup")
+	var reg: RefCounted = plugin.registry
+	var keep_provider: Variant = Settings.get_value("provider")
+	var keep_profile: Variant = Settings.get_value("tools/profile")
+	Settings.set_value("tools/profile", "smart")
+	Settings.set_value("provider", "anthropic")
+	var cloud_chars := JSON.stringify(reg.list()).length()
+	var cloud_count: int = reg.list().size()
+	Settings.set_value("provider", "ollama")
+	var local_list: Array = reg.list()
+	var local_chars := JSON.stringify(local_list).length()
+	print("     tools: cloud %d (~%d tokens), local %d (~%d tokens)" % [cloud_count, cloud_chars / 4, local_list.size(), local_chars / 4])
+	check(local_chars < cloud_chars * 0.8, "a local model gets a smaller tool list", [local_chars, cloud_chars])
+	var names: Array = local_list.map(func(t: Dictionary) -> String: return t.name)
+	check("find_tools" in names and "add_node" in names and "edit_file" in names and not "git_commit" in names, "core tools stay, extras are left to find_tools")
+	var Ollama = load("res://addons/dradron/agent/providers/ollama_provider.gd")
+	var body: Dictionary = Ollama.new({"model": "m", "context_length": 32768}).build_body("sys", [], [])
+	check(int(body.options.get("num_ctx", 0)) == 32768, "Ollama is told the context length (num_ctx)", body.options)
+	check(AgentLoop.result_limit_bytes() == 8 * 1024, "tool results are capped at 8 KB for a local model", AgentLoop.result_limit_bytes())
+	check(Settings.local_context_chars() == 32768 * 2, "compaction budget follows the context length")
+	Settings.set_value("provider", "openai")
+	var keep_url: Variant = Settings.get_value("openai/base_url")
+	Settings.set_value("openai/base_url", "http://localhost:1234/v1")
+	check(Settings.is_local_model(), "an OpenAI-compatible server on localhost counts as local (LM Studio)")
+	Settings.set_value("openai/base_url", keep_url)
+	Settings.set_value("provider", "anthropic")
+	check(not Settings.is_local_model() and reg.list().size() == cloud_count, "cloud providers are unchanged")
+	Settings.set_value("provider", keep_provider)
+	Settings.set_value("tools/profile", keep_profile)

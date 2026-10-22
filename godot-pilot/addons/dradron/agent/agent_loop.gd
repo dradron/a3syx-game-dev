@@ -97,9 +97,12 @@ static func make_provider(provider_id: String) -> RefCounted:
 			return AnthropicProvider.new(cfg)
 		"openai":
 			cfg["temperature"] = Settings.get_value("temperature")
+			cfg["local"] = Settings.is_local_model()
 			return OpenAIProvider.new(cfg)
 		"ollama":
 			cfg["temperature"] = Settings.get_value("temperature")
+			cfg["context_length"] = Settings.get_value("ollama/context_length")
+			cfg["local"] = true
 			return OllamaProvider.new(cfg)
 	return AnthropicProvider.new(cfg)
 
@@ -316,7 +319,8 @@ func _end(reason: String) -> void:
 
 func _send_with_retry() -> Dictionary:
 	var tools: Array = _turn_tools if not _turn_tools.is_empty() else registry.list()
-	compact_cutoff = ContextBuilder.next_cutoff(history, compact_cutoff)
+	var budget := Settings.local_context_chars() if Settings.is_local_model() else ContextBuilder.COMPACT_AT_CHARS
+	compact_cutoff = ContextBuilder.next_cutoff(history, compact_cutoff, budget)
 	var messages := ContextBuilder.messages_for_send(history, compact_cutoff)
 	var resp: Dictionary = {}
 	for attempt in MAX_RETRIES + 1:
@@ -394,13 +398,25 @@ func tool_result_block(tool_use_id: String, tool_name: String, r: Dictionary) ->
 	var block := {
 		"type": "tool_result",
 		"tool_use_id": tool_use_id,
-		"content": truncate(text, int(Settings.get_value("tool_result_limit_kb")) * 1024),
+		"content": truncate(text, result_limit_bytes()),
 		"is_error": not r.get("ok", false),
 		"_tool_name": tool_name,
 	}
 	if r.has("images") and not r.images.is_empty():
 		block["images"] = r.images
 	return block
+
+
+## Tool results are cut at the user's limit; a local model gets at most LOCAL_RESULT_KB so one
+## big file read cannot fill its small context.
+const LOCAL_RESULT_KB := 8
+
+
+static func result_limit_bytes() -> int:
+	var kb := int(Settings.get_value("tool_result_limit_kb"))
+	if Settings.is_local_model():
+		kb = mini(kb, LOCAL_RESULT_KB) if kb > 0 else LOCAL_RESULT_KB
+	return kb * 1024
 
 
 static func truncate(text: String, limit_bytes: int) -> String:
