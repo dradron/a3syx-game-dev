@@ -113,11 +113,18 @@ static func provider() -> String:
 static func is_local_model() -> bool:
 	var p := provider()
 	if p == "ollama":
-		return true
+		# Ollama Cloud models (e.g. "kimi-k2.7-code:cloud") run on Ollama's servers with large
+		# context windows: they get the full setup, not the lean one for local models.
+		return not is_ollama_cloud_model(str(get_value("ollama/model")))
 	if p == "openai":
 		var url := str(get_value("openai/base_url")).to_lower()
 		return url.contains("localhost") or url.contains("127.0.0.1") or url.contains("[::1]")
 	return false
+
+
+static func is_ollama_cloud_model(model: String) -> bool:
+	var m := model.to_lower()
+	return m.ends_with(":cloud") or m.ends_with("-cloud")
 
 
 ## Characters of conversation a local model can take (about 4 per token, half the window, so

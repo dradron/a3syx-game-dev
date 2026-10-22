@@ -104,8 +104,10 @@ static func make_provider(provider_id: String) -> RefCounted:
 			return OpenAIProvider.new(cfg)
 		"ollama":
 			cfg["temperature"] = Settings.get_value("temperature")
-			cfg["context_length"] = Settings.get_value("ollama/context_length")
-			cfg["local"] = true
+			var cloud := Settings.is_ollama_cloud_model(str(cfg.model))
+			if not cloud:
+				cfg["context_length"] = Settings.get_value("ollama/context_length")  # cloud models use their own
+			cfg["local"] = not cloud
 			cfg["think"] = Settings.get_value("ollama/think")
 			return OllamaProvider.new(cfg)
 	return AnthropicProvider.new(cfg)

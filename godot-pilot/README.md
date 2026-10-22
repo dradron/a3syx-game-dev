@@ -90,6 +90,8 @@ Ollama, or an OpenAI-compatible server on your own machine (such as LM Studio on
 - **Thinking** (Settings, Ollama only): thinking models such as qwen3.6 reason before each step. Turning it off roughly halves the time per step on a consumer GPU, at the cost of more mistakes.
 - Dradron waits up to 10 minutes for the first word, since loading a model and reading a long request can take minutes on a consumer GPU.
 
+**Ollama Cloud** models (names ending in `:cloud`, such as `kimi-k2.7-code:cloud`) run on Ollama's servers, not your GPU; sign in with `ollama signin` and pick one as the Ollama model. Dradron gives them the full setup (all tools, no local context limit) instead of the lean one.
+
 Expect local models to handle small, clear tasks ("add a player with arrow-key movement") well and long multi-step work less reliably than Claude. Pick a coding model with good tool calling that fits your video memory, for example a mixture-of-experts coder such as `qwen3-coder:30b` on a 16 GB card (it spills partly into system RAM: slower, but it works).
 
 Notes on Claude:
