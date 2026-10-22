@@ -325,7 +325,7 @@ func _send_with_retry() -> Dictionary:
 	var messages := ContextBuilder.messages_for_send(history, compact_cutoff)
 	var resp: Dictionary = {}
 	for attempt in MAX_RETRIES + 1:
-		resp = await _provider.send(tree, system_prompt(), messages, tools)
+		resp = await _send_watched(messages, tools)
 		if resp.ok or _cancel or resp.get("cancelled", false) or not resp.retryable or resp.get("streamed", false):
 			return resp
 		if attempt == MAX_RETRIES:
@@ -342,7 +342,37 @@ func _send_with_retry() -> Dictionary:
 	return resp
 
 
+## Waits for the provider's answer in a loop of its own, so Stop always works and a request
+## that never comes back cannot hang the run: if the provider's code stops unexpectedly (or
+## the connection goes quiet past its own timeout), the reply is given up after WATCHDOG_MS of
+## silence and the run ends with an error the user can retry.
+func _send_watched(messages: Array, tools: Array) -> Dictionary:
+	var box := {"done": false, "resp": {}}
+	var runner := func() -> void:
+		box.resp = await _provider.send(tree, system_prompt(), messages, tools)
+		box.done = true
+	_last_activity = Time.get_ticks_msec()
+	runner.call()
+	var quiet_limit: int = _provider.call("idle_timeout_ms") + watchdog_ms if _provider.has_method("idle_timeout_ms") else 240000
+	while not box.done:
+		if _cancel:
+			_provider.cancel()
+			var cancelled := {"ok": false, "error": "Cancelled", "cancelled": true, "retryable": false, "status": 0, "retry_after": 0.0}
+			return cancelled
+		if Time.get_ticks_msec() - _last_activity > quiet_limit:
+			_provider.cancel()
+			return {"ok": false, "error": "The model stopped answering (no data for %d s). Press Retry to try again." % (quiet_limit / 1000), "retryable": false, "status": 0, "retry_after": 0.0}
+		await tree.process_frame
+	return box.resp
+
+
+## Extra silence allowed on top of the provider's own stream timeout before giving up.
+var watchdog_ms := 60000
+var _last_activity := 0
+
+
 func _on_stream_event(ev: Dictionary) -> void:
+	_last_activity = Time.get_ticks_msec()
 	match str(ev.get("type", "")):
 		"tokens":
 			_on_tokens(int(ev.output))

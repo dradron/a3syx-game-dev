@@ -129,10 +129,15 @@ func http_stream(tree: SceneTree, method: int, url: String, headers: PackedStrin
 	if err != OK:
 		out.error = "Request failed: " + error_string(err)
 		return out
+	var asked := Time.get_ticks_msec()
 	while client.get_status() == HTTPClient.STATUS_REQUESTING:
 		client.poll()
 		if _cancelled:
 			return _cancelled_result(out)
+		if Time.get_ticks_msec() - asked > idle_timeout_ms():
+			out.error = "No answer from %s within %d s" % [u.host, idle_timeout_ms() / 1000]
+			client.close()
+			return out
 		await tree.process_frame
 	if not client.has_response():
 		out.error = "No response from %s (status %d)" % [u.host, client.get_status()]

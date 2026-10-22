@@ -54,6 +54,7 @@ func run(p: EditorPlugin) -> void:
 	_test_prompt_recall()
 	await _test_image_preview()
 	await _test_large_import()
+	await _test_watchdog()
 	await _test_continue_and_update_guard()
 	await _test_long_message_collapse()
 	await _test_fix_errors_flow()
@@ -999,3 +1000,39 @@ func _test_large_import() -> void:
 	for p in paths:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
 	plugin.dock._new_chat()
+
+
+## A provider whose request never comes back (as when its code stops unexpectedly).
+class HangingProvider:
+	extends RefCounted
+	signal stream_event(ev: Dictionary)
+	var cancelled := false
+	func idle_timeout_ms() -> int:
+		return 100
+	func cancel() -> void:
+		cancelled = true
+	func send(tree: SceneTree, _s: String, _m: Array, _t: Array) -> Dictionary:
+		while true:
+			await tree.process_frame
+		return {}
+
+
+func _test_watchdog() -> void:
+	print("\n-- a request that never comes back cannot hang the run")
+	var loop := AgentLoop.new(plugin.registry, plugin.executor, plugin.get_tree())
+	loop.watchdog_ms = 300
+	var fake := HangingProvider.new()
+	loop._provider = fake
+	var t := Time.get_ticks_msec()
+	var r: Dictionary = await loop._send_watched([], [])
+	check(not r.ok and str(r.error).contains("stopped answering") and Time.get_ticks_msec() - t < 3000 and fake.cancelled, "the watchdog gives up and cancels the request", r)
+	var fake2 := HangingProvider.new()
+	loop._provider = fake2
+	loop.watchdog_ms = 600000
+	var stopper := func() -> void:
+		await plugin.get_tree().create_timer(0.3).timeout
+		loop._cancel = true
+	stopper.call()
+	t = Time.get_ticks_msec()
+	var r2: Dictionary = await loop._send_watched([], [])
+	check(r2.get("cancelled", false) and Time.get_ticks_msec() - t < 2000, "Stop ends the wait even if the request never returns", r2)

@@ -124,6 +124,8 @@ func _line(line: String, state: Dictionary) -> void:
 		state["thinking"] = true
 		state.streamed = true
 		stream_event.emit({"type": "thinking"})
+	elif str(msg.get("thinking", "")) != "":
+		stream_event.emit({"type": "activity"})  # still thinking: not silent (see agent_loop watchdog)
 	var content := str(msg.get("content", ""))
 	if content != "":
 		state.text += content
