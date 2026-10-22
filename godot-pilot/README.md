@@ -85,6 +85,7 @@ Ollama, or an OpenAI-compatible server on your own machine (such as LM Studio on
 - **Context length** (Settings, Ollama only; default 32768) is passed to Ollama as `num_ctx`. Without it Ollama uses its much smaller default and silently cuts off the start of each request. A larger value fits longer tasks but needs more video memory.
 - Only the core tools are listed (about 41 tools, roughly 4,900 tokens instead of 9,200); the rest stay available through `find_tools`.
 - Older turns are shortened sooner (scaled to the context length), and tool results are capped at 8 KB.
+- **Thinking** (Settings, Ollama only): thinking models such as qwen3.6 reason before each step. Turning it off roughly halves the time per step on a consumer GPU, at the cost of more mistakes.
 - Dradron waits up to 10 minutes for the first word, since loading a model and reading a long request can take minutes on a consumer GPU.
 
 Expect local models to handle small, clear tasks ("add a player with arrow-key movement") well and long multi-step work less reliably than Claude. Pick a coding model with good tool calling that fits your video memory, for example a mixture-of-experts coder such as `qwen3-coder:30b` on a 16 GB card (it spills partly into system RAM: slower, but it works).

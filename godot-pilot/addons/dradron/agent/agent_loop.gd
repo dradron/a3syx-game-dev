@@ -103,6 +103,7 @@ static func make_provider(provider_id: String) -> RefCounted:
 			cfg["temperature"] = Settings.get_value("temperature")
 			cfg["context_length"] = Settings.get_value("ollama/context_length")
 			cfg["local"] = true
+			cfg["think"] = Settings.get_value("ollama/think")
 			return OllamaProvider.new(cfg)
 	return AnthropicProvider.new(cfg)
 

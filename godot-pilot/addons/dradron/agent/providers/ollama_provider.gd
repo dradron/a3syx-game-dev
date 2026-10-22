@@ -28,6 +28,8 @@ func build_body(system: String, messages: Array, tools: Array) -> Dictionary:
 	}
 	if not api_tools.is_empty():
 		body["tools"] = api_tools
+	if config.has("think") and not bool(config.think):
+		body["think"] = false  # thinking models answer straight away (much faster)
 	return body
 
 
@@ -113,6 +115,12 @@ func _line(line: String, state: Dictionary) -> void:
 		state.error = str(ev.error)
 		return
 	var msg: Dictionary = ev.get("message", {}) if typeof(ev.get("message")) == TYPE_DICTIONARY else {}
+	# Thinking models (e.g. qwen3.6) stream their reasoning in "thinking" first: show the
+	# thinking indicator so the chat does not look stuck.
+	if str(msg.get("thinking", "")) != "" and not state.get("thinking", false):
+		state["thinking"] = true
+		state.streamed = true
+		stream_event.emit({"type": "thinking"})
 	var content := str(msg.get("content", ""))
 	if content != "":
 		state.text += content

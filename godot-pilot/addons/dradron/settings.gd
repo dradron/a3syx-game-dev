@@ -27,6 +27,8 @@ const DEFAULTS := {
 	## Context window asked of Ollama (num_ctx). Ollama's own default is far smaller than one
 	## Dradron request, which would be cut off silently.
 	"ollama/context_length": 32768,
+	## Let thinking models (qwen3.6, gpt-oss...) reason before each step. Off is much faster.
+	"ollama/think": true,
 	"claude_code/path": "",
 	"claude_code/model": "sonnet",
 	"claude_code/resolved_models": {},

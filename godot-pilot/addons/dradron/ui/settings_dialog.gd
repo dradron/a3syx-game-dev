@@ -35,6 +35,8 @@ var _temperature: SpinBox
 var _temperature_row: Array[Control] = []
 var _context_length: SpinBox
 var _context_row: Array[Control] = []
+var _ollama_think: CheckBox
+var _think_row: Array[Control] = []
 var _effort: OptionButton
 var _fallback: CheckBox
 var _anthropic_rows: Array[Control] = []
@@ -178,6 +180,10 @@ func _build() -> void:
 	_context_length = _spin(2048, 262144, 1024)
 	_context_length.tooltip_text = "Context window Ollama keeps for Dradron (num_ctx). Larger fits longer tasks but needs more video memory; 32768 suits a 16 GB card."
 	_context_row = _row(grid, "Context length", _context_length)
+	_ollama_think = CheckBox.new()
+	_ollama_think.text = "Let the model think before each step"
+	_ollama_think.tooltip_text = "For thinking models (qwen3.6, gpt-oss...). Off answers straight away: much faster on a consumer GPU, sometimes less careful."
+	_think_row = _row(grid, "Thinking", _ollama_think)
 	_effort = OptionButton.new()
 	for e in Settings.EFFORTS:
 		_effort.add_item(e)
@@ -363,6 +369,7 @@ func _spin(min_v: float, max_v: float, step: float) -> SpinBox:
 func _load_global() -> void:
 	_temperature.value = float(Settings.get_value("temperature"))
 	_context_length.value = int(Settings.get_value("ollama/context_length"))
+	_ollama_think.button_pressed = bool(Settings.get_value("ollama/think"))
 	_effort.select(maxi(0, Settings.EFFORTS.find(str(Settings.get_value("anthropic/effort")))))
 	_fallback.button_pressed = bool(Settings.get_value("anthropic/refusal_fallback"))
 	_auto_approve.button_pressed = bool(Settings.get_value("auto_approve"))
@@ -430,7 +437,7 @@ func _select_provider(p: String) -> void:
 		c.visible = p == "anthropic" or cc
 	for c in _temperature_row:
 		c.visible = p in ["openai", "ollama"]
-	for c in _context_row:
+	for c in _context_row + _think_row:
 		c.visible = p == "ollama"
 	for c in _cc_rows:
 		c.visible = cc
@@ -451,6 +458,7 @@ func _save() -> void:
 				Settings.set_value(key, _pending[p][f])
 	Settings.set_value("temperature", _temperature.value)
 	Settings.set_value("ollama/context_length", int(_context_length.value))
+	Settings.set_value("ollama/think", _ollama_think.button_pressed)
 	Settings.set_value("anthropic/effort", _effort.get_item_text(_effort.selected))
 	Settings.set_value("anthropic/refusal_fallback", _fallback.button_pressed)
 	Settings.set_value("auto_approve", _auto_approve.button_pressed)
