@@ -209,6 +209,9 @@ func _ready():", "emitted": 0, "calls": [], "done_reason": "length", "error": ""
 	check(st.calls.is_empty() and st.text == "Writing it now.", "a tool call cut off at the limit is not run", st)
 	check(AgentLoop.result_limit_bytes() == 8 * 1024, "tool results are capped at 8 KB for a local model", AgentLoop.result_limit_bytes())
 	check(Settings.local_context_chars() == 32768 * 2, "compaction budget follows the context length")
+	var keep_steps: Variant = Settings.get_value("max_iterations")
+	Settings.set_value("max_iterations", 25)
+	check(AgentLoop.step_limit() == 60, "a local model gets at least 60 steps per message", AgentLoop.step_limit())
 	var keep_model: Variant = Settings.get_value("ollama/model")
 	Settings.set_value("ollama/model", "kimi-k2.7-code:cloud")
 	check(not Settings.is_local_model() and reg.list().size() == cloud_count, "an Ollama Cloud model (:cloud) gets the full setup, not the lean local one")
@@ -222,6 +225,8 @@ func _ready():", "emitted": 0, "calls": [], "done_reason": "length", "error": ""
 	Settings.set_value("openai/base_url", keep_url)
 	Settings.set_value("provider", "anthropic")
 	check(not Settings.is_local_model() and reg.list().size() == cloud_count, "cloud providers are unchanged")
+	check(AgentLoop.step_limit() == 25, "cloud providers keep the user's step limit", AgentLoop.step_limit())
+	Settings.set_value("max_iterations", keep_steps)
 	Settings.set_value("provider", keep_provider)
 	Settings.set_value("tools/profile", keep_profile)
 

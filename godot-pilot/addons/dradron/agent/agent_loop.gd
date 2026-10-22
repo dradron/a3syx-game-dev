@@ -173,7 +173,7 @@ func run(content: Array) -> void:
 		return
 	_provider = make_provider(provider_id)
 	_provider.stream_event.connect(_on_stream_event)
-	var max_iter := maxi(1, int(Settings.get_value("max_iterations")))
+	var max_iter := step_limit()
 	var reason := "done"
 	var iteration := 0
 	while true:
@@ -464,6 +464,16 @@ func tool_result_block(tool_use_id: String, tool_name: String, r: Dictionary) ->
 	if r.has("images") and not r.images.is_empty():
 		block["images"] = r.images
 	return block
+
+
+## Steps per message before pausing for Continue. Local models work in many small steps (one
+## file or node at a time), so they get at least LOCAL_MIN_STEPS; a game needed more than 25.
+const LOCAL_MIN_STEPS := 60
+
+
+static func step_limit() -> int:
+	var n := maxi(1, int(Settings.get_value("max_iterations")))
+	return maxi(n, LOCAL_MIN_STEPS) if Settings.is_local_model() else n
 
 
 ## Tool results are cut at the user's limit; a local model gets at most LOCAL_RESULT_KB so one
