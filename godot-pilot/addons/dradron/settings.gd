@@ -81,13 +81,16 @@ const PROJECT_KEYS := [
 	"anthropic/effort", "ollama/context_length", "ollama/think",
 ]
 const PROJECT_SECTION := "dradron"
+## Default for project metadata reads: a null default counts as none, and Godot then logs an
+## error for every key this project has not set.
+const UNSET := "<dradron-unset>"
 
 
 static func get_value(key: String) -> Variant:
 	var es := _es()
 	if key in PROJECT_KEYS:
-		var own: Variant = es.get_project_metadata(PROJECT_SECTION, key, null)
-		if own != null:
+		var own: Variant = es.get_project_metadata(PROJECT_SECTION, key, UNSET)
+		if not (own is String and own == UNSET) and own != null:
 			return own
 	var full := PREFIX + key
 	if es.has_setting(full):

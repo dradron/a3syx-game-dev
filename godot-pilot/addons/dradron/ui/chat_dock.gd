@@ -81,6 +81,18 @@ var _stick_to_bottom := true
 var _save_pending := false
 const SAVE_INTERVAL_MS := 1500
 var _last_save_ms := -SAVE_INTERVAL_MS
+## A reply being written is saved at most this often (each save writes the whole chat).
+const LIVE_SAVE_MS := 5000
+## Reply text streamed since the history last changed: the step Godot would lose in a crash.
+var _live_text := ""
+## How the editor is going away, saved with the chat: "" (still running, so finding it on the
+## next start means a crash), "closed" or "restart" (Dradron restarted it).
+var _exit_kind := ""
+## After a crash the task continues by itself after AUTO_RESUME_SECONDS, but at most
+## MAX_AUTO_RESUMES times in a row, so a step that crashes Godot every time is not repeated.
+const AUTO_RESUME_SECONDS := 5
+const MAX_AUTO_RESUMES := 2
+var _auto_resumes := 0
 var _active_model := ""  # exact model id reported for the latest reply
 
 
@@ -119,7 +131,7 @@ func _ready() -> void:
 	agent.tool_call_result.connect(_on_tool_result)
 	agent.notice.connect(_on_notice)
 	agent.finished.connect(_on_finished)
-	agent.history_changed.connect(_save_chat_soon)
+	agent.history_changed.connect(_on_history_changed)
 	agent.model_used.connect(_on_model_used)
 	agent.output_tokens.connect(_on_output_tokens)
 	plugin.executor.approval_handler = _on_approval_requested
@@ -173,6 +185,8 @@ func shutdown() -> void:
 		get_tree().node_added.disconnect(_on_node_added)
 	_close_history()
 	if agent != null:
+		if _exit_kind == "":
+			_exit_kind = "closed"
 		_save_chat()
 		agent.shutdown()
 	for card in _cards.values():
@@ -1577,6 +1591,8 @@ func _call_read(tool_name: String, args: Dictionary) -> Dictionary:
 func _on_turn_started() -> void:
 	_set_phase("thinking")
 	# Reuse an empty reply instead of stacking blank ones.
+	if _live_text != "" and not _live_text.ends_with("\n"):
+		_live_text += "\n\n"  # Claude Code: the next step of the same reply
 	if _bubble != null and _bubble.text == "":
 		return
 	_bubble = _messages.add_assistant()
@@ -1614,7 +1630,16 @@ func _on_text_delta(t: String) -> void:
 	if _bubble == null:
 		_bubble = _messages.add_assistant()
 	_bubble.append(t)
+	_live_text += t
+	if Time.get_ticks_msec() - _last_save_ms >= LIVE_SAVE_MS:
+		_save_chat_soon()
 	_scroll_to_end()
+
+
+## The streamed text is now part of the history (or the run started a new message).
+func _on_history_changed() -> void:
+	_live_text = ""
+	_save_chat_soon()
 
 
 func _card(id: String, tool_name: String, source: String = "chat", view: MessageView = null) -> MessageView.ToolCard:
@@ -1677,6 +1702,7 @@ func offer_import_restart(count: String) -> void:
 
 
 func _restart_for_import() -> void:
+	_exit_kind = "restart"
 	_save_chat()
 	EditorInterface.restart_editor(true)
 
@@ -1697,6 +1723,8 @@ func _on_finished(reason: String) -> void:
 	var run := {"reason": reason, "seconds": (Time.get_ticks_msec() - _run_started) / 1000.0, "tokens": _run_tokens}
 	if agent != null and not agent.history.is_empty():
 		agent.history[-1]["_run"] = run
+	if reason == "done":
+		_auto_resumes = 0
 	_show_run_summary(run)
 	if reason == "limit":
 		_messages.add_action_notice("Reached the step limit for one message.", "Continue", _continue_run)
@@ -2167,6 +2195,8 @@ func _new_chat() -> void:
 	_messages.clear_messages()
 	_cards.clear()
 	_bubble = null
+	_live_text = ""
+	_auto_resumes = 0
 	_queue.clear()
 	_send_now = {}
 	_render_from = 0
@@ -2224,6 +2254,19 @@ func _save_chat() -> void:
 		"claude_code_session": agent.claude_code.session_id,
 		"in_progress": agent.running,
 	}
+	# Everything needed to pick a task up exactly where a crash left it.
+	if agent.running:
+		data["exit"] = _exit_kind
+		data["auto_resumes"] = _auto_resumes
+		if _live_text != "":
+			data["live_text"] = _live_text
+		var proc: Dictionary = agent.claude_code.process_info()
+		if not proc.is_empty():
+			data["claude_code_process"] = proc
+	if not _queue.is_empty():
+		data["queue"] = saved_queue(_queue)
+	if _prompt != null and _prompt.text.strip_edges() != "":
+		data["draft"] = _prompt.text
 	var f := FileAccess.open(CHAT_DIR.path_join(_chat_id + ".json"), FileAccess.WRITE)
 	if f != null:
 		# Unsorted keys keep "title" near the start, so the history list can read it cheaply.
@@ -2332,11 +2375,13 @@ func _restore_last_chat() -> void:
 				if t > newest_time:
 					newest_time = t
 					newest = CHAT_DIR.path_join(f)
-	if newest == "" or not _load_chat_file(newest):
+	if newest == "" or not _load_chat_file(newest, true):
 		_new_chat()
 
 
-func _load_chat_file(path: String) -> bool:
+## Opens a saved chat. `on_start`: the editor is starting, so a task the last session was in
+## the middle of is picked up again (from the history panel, only a Continue button is shown).
+func _load_chat_file(path: String, on_start: bool = false) -> bool:
 	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
 	if typeof(data) != TYPE_DICTIONARY or typeof(data.get("history")) != TYPE_ARRAY:
 		return false
@@ -2345,14 +2390,125 @@ func _load_chat_file(path: String) -> bool:
 	_chat_id = str(data.get("id", _chat_id))
 	_chat_title = str(data.get("title", ""))
 	var history: Array = data.history
+	var interrupted := bool(data.get("in_progress", false))
+	if interrupted:
+		keep_live_text(history, str(data.get("live_text", "")), str(data.get("provider", "")), str(data.get("model", "")))
+		if on_start and ClaudeCodeSession.end_orphan(data.get("claude_code_process", {})):
+			print("Dradron: ended the Claude Code process the closed editor left running.")
 	var repaired := repair_history(history)
 	agent.reset(history, str(data.get("claude_code_session", "")))
 	_lazy_armed_at = Time.get_ticks_msec() + 600
 	_show_latest()
-	if data.get("in_progress", false) or repaired:
-		_messages.add_action_notice("Godot closed while Dradron was working on this.", "Continue", _continue_run, true)
+	_queue.assign(restored_queue(data.get("queue", [])))
+	_refresh_queue()
+	if on_start and str(data.get("draft", "")) != "" and _prompt.text == "":
+		_prompt.text = str(data.draft)
+	if interrupted or repaired:
+		_auto_resumes = int(data.get("auto_resumes", 0))
+		_offer_resume(str(data.get("exit", "")), on_start and interrupted)
 	_update_placeholder()
 	return true
+
+
+## Text the model had written when Godot closed becomes its reply, so the chat shows it and
+## the model sees it when it continues. Only after a user message (a reply cut short there).
+static func keep_live_text(history: Array, text: String, provider: String, model: String) -> void:
+	if text.strip_edges() == "" or history.is_empty() or history[-1].get("role") != "user":
+		return
+	var msg := {"role": "assistant", "content": [{"type": "text", "text": text.strip_edges()}]}
+	if provider == "claude_code":
+		msg["provider"] = provider
+	if model != "":
+		msg["model"] = model
+	history.append(msg)
+
+
+## Queued messages as saved with the chat (pictures without their textures).
+static func saved_queue(queue: Array) -> Array:
+	var out: Array = []
+	for item: Dictionary in queue:
+		var images: Array = []
+		for img: Dictionary in item.get("images", []):
+			images.append({"data": img.data, "media_type": img.media_type, "label": img.get("label", "")})
+		out.append({"text": str(item.get("text", "")), "images": images, "chips": item.get("chips", [])})
+	return out
+
+
+static func restored_queue(saved: Variant) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	if typeof(saved) != TYPE_ARRAY:
+		return out
+	for item in saved:
+		if typeof(item) != TYPE_DICTIONARY:
+			continue
+		var images: Array = []
+		for img in item.get("images", []):
+			var picture := Image.new()
+			var bytes := Marshalls.base64_to_raw(str(img.get("data", "")))
+			var err := picture.load_jpg_from_buffer(bytes) if str(img.get("media_type")) == "image/jpeg" else picture.load_png_from_buffer(bytes)
+			if err == OK:
+				images.append({"data": str(img.data), "media_type": str(img.media_type), "texture": ImageTexture.create_from_image(picture), "label": str(img.get("label", ""))})
+		var chips: Array = item.get("chips", []) if typeof(item.get("chips")) == TYPE_ARRAY else []
+		out.append({"text": str(item.get("text", "")), "images": images, "chips": chips})
+	return out
+
+
+## Offers to pick up a task Godot closed in the middle of. After a crash or a restart Dradron
+## did itself, it continues on its own after a short countdown (with a button to cancel).
+func _offer_resume(exit_kind: String, auto_allowed: bool) -> void:
+	var what := "Godot closed unexpectedly while Dradron was working on this."
+	if exit_kind == "closed":
+		what = "Godot was closed while Dradron was working on this."
+	elif exit_kind == "restart":
+		what = "The editor restarted while Dradron was working on this."
+	var auto := auto_allowed and exit_kind != "closed" and _auto_resumes < MAX_AUTO_RESUMES
+	if not auto:
+		if auto_allowed and exit_kind != "closed":
+			what += " It closed again after continuing, so check what the last step did before continuing."
+		_messages.add_action_notice(what, "Continue", _resume_run.bind(exit_kind), true)
+		return
+	var state := {"chat": _chat_id, "left": AUTO_RESUME_SECONDS, "cancelled": false, "exit": exit_kind, "text": what, "row": null}
+	var cancel := func() -> void:
+		state.cancelled = true
+		_messages.set_notice_text(state.row, what, true)
+		_messages.add_action_notice("Not continued.", "Continue", _resume_run.bind(exit_kind))
+		_scroll_to_end()
+	state.row = _messages.add_action_notice("%s Continuing in %d s." % [what, AUTO_RESUME_SECONDS], "Don't continue", cancel, true)
+	get_tree().create_timer(1.0).timeout.connect(_auto_resume_tick.bind(state))
+	_scroll_to_end()
+
+
+func _auto_resume_tick(state: Dictionary) -> void:
+	if state.cancelled or state.chat != _chat_id or not is_instance_valid(state.row):
+		return
+	if agent.running:  # the user sent something themselves
+		_messages.set_notice_text(state.row, state.text, true)
+		_messages.remove_notice_button(state.row)
+		return
+	state.left -= 1
+	# The project is still being scanned or imported right after startup: wait for it.
+	var scanning := EditorInterface.get_resource_filesystem().is_scanning()
+	if state.left > 0 or scanning:
+		_messages.set_notice_text(state.row, "%s Continuing in %d s." % [state.text, maxi(1, state.left)] if not scanning else "%s Continuing once the project has loaded." % state.text, true)
+		get_tree().create_timer(1.0).timeout.connect(_auto_resume_tick.bind(state))
+		return
+	_messages.set_notice_text(state.row, state.text + " Continuing.", true)
+	_messages.remove_notice_button(state.row)
+	_auto_resumes += 1
+	_resume_run(state.exit)
+
+
+## Continues after Godot closed mid-task, telling the model what happened.
+func _resume_run(exit_kind: String) -> void:
+	if agent.running:
+		return
+	match exit_kind:
+		"restart":
+			_send("The editor restarted while you were working on this, and the project has been reloaded. Continue where you left off.")
+		"closed":
+			_send("Godot was closed while you were working on this and has been opened again. Check what your last step did, then continue where you left off.")
+		_:
+			_send("Godot crashed while you were working on this, and the editor has been restarted. Files saved to disk are as they were; anything not saved is gone. Check what your last step did, then continue where you left off.")
 
 
 ## A chat saved mid-task can end with tool calls that never got results; the API rejects

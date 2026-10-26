@@ -94,7 +94,7 @@ func run(plugin: EditorPlugin) -> void:
 		var texts: Array = []
 		for c in new_dock._messages.find_children("*", "RichTextLabel", true, false):
 			texts.append((c as RichTextLabel).get_parsed_text())
-		check(texts.any(func(t: String) -> bool: return t.contains("Godot closed while Dradron was working")), "user is told the task was interrupted", texts)
+		check(texts.any(func(t: String) -> bool: return t.contains("while Dradron was working on this")), "user is told the task was interrupted", texts)
 		var cont: Array = new_dock._messages.find_children("*", "Button", true, false).filter(func(b: Button) -> bool: return b.text == "Continue")
 		check(cont.size() == 1, "with a Continue button")
 		check(new_dock._prompt.placeholder_text == "Reply or ask a follow-up…", "ready to continue the conversation")

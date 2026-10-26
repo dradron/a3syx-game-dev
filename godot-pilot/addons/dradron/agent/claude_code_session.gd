@@ -22,6 +22,7 @@ var session_id := ""
 var running := false
 
 var _pid := -1
+var _exe_name := ""
 var _stdio: FileAccess = null
 var _stderr: FileAccess = null
 var _threads: Array[Thread] = []
@@ -185,6 +186,36 @@ func _is_alive() -> bool:
 	return _pid > 0 and OS.is_process_running(_pid)
 
 
+## The running background process as {pid, name}, or {} — saved with the chat so that after
+## a crash the next editor can end it (see end_orphan).
+func process_info() -> Dictionary:
+	return {"pid": _pid, "name": _exe_name} if _is_alive() else {}
+
+
+## Ends a Claude Code process left behind by an editor that crashed. Godot does not take its
+## child processes down with it, and that process would keep working on the conversation
+## while the restarted editor resumes it. Only a process that still has the saved name is
+## ended (a process id can be reused after the old one exits).
+static func end_orphan(info: Dictionary) -> bool:
+	var pid := int(info.get("pid", -1))
+	var exe_name := str(info.get("name", "")).to_lower()
+	if pid <= 0 or exe_name == "" or not OS.is_process_running(pid) or process_name(pid) != exe_name:
+		return false
+	ToolGroup.kill_tree(pid)
+	return true
+
+
+## The executable name of a running process (lowercase, e.g. "claude.exe"), or "".
+static func process_name(pid: int) -> String:
+	var out: Array = []
+	if OS.get_name() == "Windows":
+		OS.execute("tasklist", ["/FI", "PID eq %d" % pid, "/FO", "CSV", "/NH"], out)
+		var line := "".join(out).strip_edges()
+		return line.get_slice("\",", 0).trim_prefix("\"").to_lower() if line.begins_with("\"") else ""
+	OS.execute("ps", ["-p", str(pid), "-o", "comm="], out)
+	return "".join(out).strip_edges().get_file().to_lower()
+
+
 func _start(opts: Dictionary) -> String:
 	var exe: String = opts.get("exe", "")
 	if exe == "":
@@ -236,6 +267,7 @@ func _start(opts: Dictionary) -> String:
 		_remove_mcp_config()
 		return "Could not start Claude Code at %s" % exe
 	_pid = int(p.pid)
+	_exe_name = str(cmd[0]).replace("\\", "/").get_file()
 	_stdio = p.stdio
 	_stderr = p.stderr
 	# Fresh buffers for every process: a reader thread left over from a stopped process keeps

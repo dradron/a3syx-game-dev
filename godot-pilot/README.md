@@ -124,6 +124,7 @@ Signing in happens in Claude Code, Anthropic's own app. Dradron never handles yo
 - **Context chips** attach the scene tree, the selected nodes, the open script or the latest errors to your next message.
 - **Fix errors** collects the errors from the Output panel and the Debugger and asks the agent to fix them. The agent then validates its changes and runs the scene again.
 - **History**: chats are saved under `user://dradron/chats/` (in Godot's per-project user data folder, not in your project). Reopen them from the clock button.
+- **After a crash**: the chat is saved while the agent works (including the reply it was writing, queued messages and the text in the input box). If Godot crashes mid-task, the next start reopens the chat and continues the task after a 5-second countdown (**Don't continue** cancels it), telling the model that Godot crashed so it checks its last step first. If the task crashes Godot again twice in a row, Dradron waits for **Continue** instead. A task interrupted by closing Godot yourself also waits for **Continue**. In Claude subscription mode, a Claude Code process the crashed editor left running is ended before the conversation resumes.
 - **Undo**: node and property changes go into the scene's undo history; file writes go into the editor's global history. Press **Ctrl+Z** to revert them.
 
 Example requests:

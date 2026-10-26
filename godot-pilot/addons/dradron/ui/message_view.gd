@@ -272,6 +272,18 @@ func add_action_notice(text: String, button_text: String, action: Callable, is_e
 	return box
 
 
+## Changes the text of a row made by add_action_notice (e.g. a countdown).
+func set_notice_text(row: Control, text: String, is_error: bool = false) -> void:
+	if is_instance_valid(row) and row.get_child_count() > 0 and row.get_child(0) is RichTextLabel:
+		(row.get_child(0) as RichTextLabel).text = ("[color=#ff8a8a]%s[/color]" if is_error else "[color=#9aa3b2]%s[/color]") % escape_bbcode(text)
+
+
+## Removes the button of a row made by add_action_notice.
+func remove_notice_button(row: Control) -> void:
+	if is_instance_valid(row) and row.get_child_count() > 1:
+		row.get_child(1).queue_free()
+
+
 ## Adds a tool call row. Consecutive calls (no reply text in between) are folded into one
 ## collapsible group line such as "list_files ×13" so long runs don't flood the chat.
 func add_tool_card(call_id: String, tool_name: String, source: String = "chat") -> ToolCard:

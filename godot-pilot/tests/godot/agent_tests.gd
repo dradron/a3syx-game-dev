@@ -9,6 +9,7 @@ const Anthropic = preload("res://addons/dradron/agent/providers/anthropic_provid
 const OpenAI = preload("res://addons/dradron/agent/providers/openai_provider.gd")
 const Ollama = preload("res://addons/dradron/agent/providers/ollama_provider.gd")
 const MessageView = preload("res://addons/dradron/ui/message_view.gd")
+const ClaudeCodeSessionScript = preload("res://addons/dradron/agent/claude_code_session.gd")
 
 var plugin: EditorPlugin
 var passes := 0
@@ -301,8 +302,9 @@ func _test_continue_and_update_guard() -> void:
 				for b in m.content:
 					if b.get("type") == "text":
 						texts.append(b.text)
-		check("Continue where you left off." in texts, "Continue resumes the task", texts)
+		check(texts.any(func(t: String) -> bool: return t.contains("crashed") and t.contains("continue where you left off")), "Continue resumes the task and says Godot crashed", texts)
 	DirAccess.remove_absolute(path)
+	await _crash_resume_tests(dock)
 	# Update guard: Dradron's files changing asks for a restart and blocks new messages.
 	var stamp: String = plugin.addon_stamp()
 	check(stamp != "" and stamp == plugin.addon_stamp(), "addon stamp is stable while nothing changes")
@@ -313,6 +315,105 @@ func _test_continue_and_update_guard() -> void:
 	await plugin.get_tree().process_frame
 	check(dock.agent.history.is_empty() and not dock.agent.running, "new messages wait for the restart")
 	dock._addon_updated = false
+	dock._new_chat()
+
+
+## Writes a chat file as Godot leaves it when it crashes mid-task, and loads it like the
+## editor does when it starts.
+func _load_crashed(dock: Control, extra: Dictionary) -> bool:
+	var data := {"id": "crash_resume_test", "title": "crash resume", "in_progress": true, "provider": "anthropic",
+		"history": [{"role": "user", "content": [{"type": "text", "text": "build the level"}]}]}
+	data.merge(extra, true)
+	DirAccess.make_dir_recursive_absolute("user://dradron/chats")
+	var f := FileAccess.open("user://dradron/chats/crash_resume_test.json", FileAccess.WRITE)
+	f.store_string(JSON.stringify(data, "", false))
+	f.close()
+	return dock._load_chat_file("user://dradron/chats/crash_resume_test.json", true)
+
+
+func _notice_texts(dock: Control) -> String:
+	var texts := PackedStringArray()
+	for c in dock._messages.find_children("*", "RichTextLabel", true, false):
+		texts.append((c as RichTextLabel).get_parsed_text())
+	return "\n".join(texts)
+
+
+func _crash_resume_tests(dock: Control) -> void:
+	print("\n-- picking up after a crash")
+	var AD: Script = dock.get_script()
+	# The reply being written when Godot closed is kept (only after a user message).
+	var h: Array = [{"role": "user", "content": [{"type": "text", "text": "hi"}]}]
+	AD.keep_live_text(h, "Creating the player scene", "claude_code", "opus")
+	check(h.size() == 2 and h[1].role == "assistant" and h[1].content[0].text == "Creating the player scene" and h[1].provider == "claude_code", "streamed text kept as the reply", h)
+	AD.keep_live_text(h, "more", "anthropic", "")
+	check(h.size() == 2, "not added after an assistant message")
+	# Queued messages survive with their pictures.
+	var pic := Image.create(8, 8, false, Image.FORMAT_RGBA8)
+	pic.fill(Color.GREEN)
+	var queue: Array = [{"text": "then add enemies", "images": [{"data": Marshalls.raw_to_base64(pic.save_png_to_buffer()), "media_type": "image/png", "texture": ImageTexture.create_from_image(pic), "label": "ref"}], "chips": ["errors"]}]
+	var saved: Array = JSON.parse_string(JSON.stringify(AD.saved_queue(queue)))
+	var back: Array = AD.restored_queue(saved)
+	check(back.size() == 1 and back[0].text == "then add enemies" and back[0].chips == ["errors"], "queue saved and restored", back)
+	check(back.size() == 1 and back[0].images.size() == 1 and back[0].images[0].texture is ImageTexture and back[0].images[0].texture.get_width() == 8, "queued picture restored with its thumbnail")
+	# Saving mid-run records the streamed text, the queue, the draft and how the editor ended.
+	dock._new_chat()
+	dock.agent.history = [{"role": "user", "content": [{"type": "text", "text": "build"}]}]
+	dock._live_text = "Half a reply"
+	dock._queue.assign(back)
+	dock._prompt.text = "unsent idea"
+	dock.agent.running = true
+	dock._save_chat()
+	dock.agent.running = false
+	var file: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("user://dradron/chats/%s.json" % dock._chat_id))
+	check(file.in_progress and file.get("live_text") == "Half a reply" and file.get("exit") == "", "a save during work keeps the streamed text, as a crash", file.keys())
+	check(file.get("queue", []).size() == 1 and file.get("draft") == "unsent idea", "queue and draft saved", file.keys())
+	DirAccess.remove_absolute("user://dradron/chats/%s.json" % dock._chat_id)
+	dock._prompt.text = ""
+	# A Claude Code process from the crashed editor is only ended if it is still Claude Code.
+	check(ClaudeCodeSessionScript.process_name(OS.get_process_id()).begins_with("godot"), "process name of a running process", ClaudeCodeSessionScript.process_name(OS.get_process_id()))
+	check(not ClaudeCodeSessionScript.end_orphan({"pid": OS.get_process_id(), "name": "claude.exe"}), "a reused process id of another program is left alone")
+
+	# After a crash the task continues by itself, with the reply, queue and draft back.
+	check(_load_crashed(dock, {"live_text": "Made player.tscn", "draft": "typed before"}), "crashed chat opens")
+	check(dock.agent.history.size() == 2 and dock.agent.history[1].content[0].text == "Made player.tscn", "the interrupted reply is shown", dock.agent.history.size())
+	check(dock._prompt.text == "typed before", "the unsent draft is back")
+	check(_notice_texts(dock).contains("Continuing in 5 s"), "a countdown says it will continue", _notice_texts(dock))
+	check(_buttons(dock, "Don't continue").size() == 1, "with a button to stop it")
+	var deadline := Time.get_ticks_msec() + 12000
+	while not dock.agent.running and dock.agent.history.size() < 4 and Time.get_ticks_msec() < deadline:
+		await plugin.get_tree().create_timer(0.2).timeout
+	await _wait_idle(dock)
+	var asked := ""
+	for m in dock.agent.history:
+		if m.role == "user" and m.content[0].get("type") == "text":
+			asked = str(m.content[0].text)
+	check(asked.contains("Godot crashed") or asked == "then add enemies", "it continued on its own, telling the model Godot crashed", asked)
+	check(dock.agent.history.any(func(m: Dictionary) -> bool: return m.role == "user" and str(m.content[0].get("text", "")).contains("Godot crashed")), "the resume message was sent")
+	check(dock._auto_resumes == 0, "a finished run resets the automatic resume count", dock._auto_resumes)
+	# "Don't continue" leaves it to the user.
+	check(_load_crashed(dock, {}), "crashed chat opens again")
+	var stop: Array = _buttons(dock, "Don't continue")
+	if stop.size() == 1:
+		(stop[0] as Button).pressed.emit()
+	await plugin.get_tree().create_timer(6.5).timeout
+	check(not dock.agent.running and dock.agent.history.size() == 1, "Don't continue: nothing is sent", dock.agent.history.size())
+	check(_buttons(dock, "Continue").size() == 1, "a Continue button is left")
+	# A task that crashed Godot again after continuing twice is not continued again.
+	check(_load_crashed(dock, {"auto_resumes": 2}), "repeatedly crashed chat opens")
+	check(_buttons(dock, "Don't continue").is_empty() and _buttons(dock, "Continue").size() == 1 and _notice_texts(dock).contains("closed again"), "no automatic resume after crashing again", _notice_texts(dock))
+	# Closed on purpose, or opened from the history list: only a Continue button.
+	check(_load_crashed(dock, {"exit": "closed", "queue": saved}), "closed chat opens")
+	check(dock._queue.size() == 1 and dock._queue[0].images.size() == 1, "queued messages are back")
+	check(_buttons(dock, "Don't continue").is_empty() and _buttons(dock, "Continue").size() == 1 and _notice_texts(dock).contains("was closed"), "closed on purpose: waits for Continue")
+	dock._load_chat_file("user://dradron/chats/crash_resume_test.json")
+	check(_buttons(dock, "Don't continue").is_empty() and _buttons(dock, "Continue").size() == 1, "from the history list: waits for Continue")
+	# A restart Dradron asked for (to import assets) continues by itself.
+	check(_load_crashed(dock, {"exit": "restart"}), "restarted chat opens")
+	check(_notice_texts(dock).contains("The editor restarted") and _buttons(dock, "Don't continue").size() == 1, "after Dradron's own restart it continues by itself")
+	var again: Array = _buttons(dock, "Don't continue")
+	if again.size() == 1:
+		(again[0] as Button).pressed.emit()
+	DirAccess.remove_absolute("user://dradron/chats/crash_resume_test.json")
 	dock._new_chat()
 
 
