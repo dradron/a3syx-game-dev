@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Runs Dradron inside a real (headless) Godot editor.
 //
-//   node scripts/godot-test.mjs [--godot <path>] [--keep] [--no-import] [--mock] [--windowed]
+//   node scripts/godot-test.mjs [--godot <path>] [--keep] [--no-import] [--mock] [--windowed] [--timeout <seconds>]
 //                              [--e2e driver.mjs] [test.gd ...] [-- extra user args]
 //
 // 1. Copies the Godot binary into .godot-test-bin/ with a `._sc_` marker so the editor runs in
@@ -25,6 +25,8 @@ let keep = false;
 let doImport = true;
 let useMock = false;
 let windowed = false;
+// Seconds a test script may run (default 300); long agent runs with local models need more.
+let timeoutSec = 300;
 const e2eScripts = [];
 const tests = [];
 const extra = [];
@@ -34,6 +36,7 @@ for (let i = 0; i < args.length; i++) {
   else if (args[i] === "--no-import") doImport = false;
   else if (args[i] === "--mock") useMock = true;
   else if (args[i] === "--windowed") windowed = true;
+  else if (args[i] === "--timeout") timeoutSec = Number(args[++i]) || 300;
   else if (args[i] === "--e2e") e2eScripts.push(args[++i]);
   else if (args[i] === "--") extra.push(...args.splice(i + 1));
   else tests.push(args[i]);
@@ -111,7 +114,7 @@ if (useMock) {
 for (const t of tests) {
   console.log(`\n== ${t}`);
   const res = t.startsWith("res://") ? t : `res://tests/${path.basename(t)}`;
-  const r = await run([...(windowed ? [] : ["--headless"]), "--editor", "--path", project, "--", `--dradron-test=${res}`, ...extra], 300000);
+  const r = await run([...(windowed ? [] : ["--headless"]), "--editor", "--path", project, "--", `--dradron-test=${res}`, ...extra], timeoutSec * 1000);
   // A runtime error inside a test coroutine aborts that test function silently; treat it as a failure.
   const testCrash = /SCRIPT ERROR[^\n]*\n\s*at: [^\n]*res:\/\/tests\//.test(r.out);
   if (testCrash) console.log("[godot-test] a test function crashed (see SCRIPT ERROR above)");

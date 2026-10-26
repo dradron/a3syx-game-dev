@@ -37,7 +37,7 @@ func get_tools() -> Array:
 			},
 			["preset"], _export_project),
 		dangerous(_tool("run_shell_command", ToolBase.KIND_WRITE,
-			"Run a terminal command in the project folder (cmd.exe on Windows, sh elsewhere) and return its output and exit code. For tools such as npm, python, blender or git commands not covered by the git tools.",
+			"Run a terminal command in the project folder (cmd.exe on Windows, sh elsewhere) and return its output and exit code. For tools such as npm, python, blender or git commands not covered by the git tools. Godot itself only with --headless; use run_project to see the game.",
 			{
 				"command": s_str("Command line."),
 				"timeout_seconds": s_int("Give up after this many seconds (default 120, max 600)."),
@@ -162,6 +162,8 @@ func _run_shell_command(args: Dictionary) -> Dictionary:
 	var command := str(args.command).strip_edges()
 	if command == "":
 		return fail("Empty command")
+	if windowed_godot_in_command(command):
+		return fail("Not run: this starts Godot with a window. Extra Godot windows started from the terminal have crashed the graphics driver and closed the editor with them. Add --headless for tests and simulations, or use run_project / run_current_scene (then capture_viewport) to see the game.")
 	var script := godot_script_in_command(command)
 	if script != "":
 		var bad := main_loop_script_error(script)
@@ -200,6 +202,42 @@ static func main_loop_script_error(path: String) -> String:
 			return ""
 		return "%s extends %s; godot -s needs a script that extends SceneTree or MainLoop (and calls quit() when done)." % [path, base]
 	return ""  # a class_name from the project; not checked
+
+
+## Godot flags that start no window (or quit before opening one).
+const NO_WINDOW_FLAGS := ["--headless", "--version", "--help", "-h", "--import", "--export-release", "--export-debug",
+	"--export-pack", "--doctool", "--dump-extension-api", "--dump-gdextension-interface"]
+
+
+## True when a command starts the Godot executable with a window: a game, scene or editor
+## outside the one Dradron runs in. Every such window is another OpenGL context, and several
+## at once have crashed the NVIDIA driver (and the editor with it).
+static func windowed_godot_in_command(command: String) -> bool:
+	var token_re := RegEx.create_from_string("^\\s*(\"[^\"]*\"|'[^']*'|\\S+)")
+	for part in RegEx.create_from_string("&&|\\|\\||[;&|\\n]").sub(command, "\n", true).split("\n", false):
+		var segment := part.strip_edges()
+		# `start "title" prog ...`, `call prog ...` and PowerShell's Start-Process run the next token.
+		segment = RegEx.create_from_string("(?i)^(?:start(?:-process)?(?:\\s+\"[^\"]*\"(?=\\s+\\S))?|call)\\s+").sub(segment, "")
+		var m := token_re.search(segment)
+		if m == null:
+			continue
+		var exe := m.get_string(1).trim_prefix("\"").trim_suffix("\"").trim_prefix("'").trim_suffix("'")
+		var name := exe.replace("\\", "/").get_file().to_lower()
+		var is_godot := name.begins_with("godot") and (name.ends_with(".exe") or not name.contains(".")) \
+			or RegEx.create_from_string("(?i)^[%$]\\{?godot\\w*[%}]?$").search(name) != null
+		if not is_godot:
+			continue
+		var args := " " + segment.substr(m.get_end()).to_lower() + " "
+		if args.contains("--display-driver headless"):
+			continue
+		var windowless := false
+		for flag in NO_WINDOW_FLAGS:
+			if RegEx.create_from_string("\\s%s[\\s=]" % flag).search(args) != null:
+				windowless = true
+				break
+		if not windowless:
+			return true
+	return false
 
 
 ## The script a command starts with `godot ... -s <script>` / `--script <script>`, as a
