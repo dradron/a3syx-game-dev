@@ -85,7 +85,34 @@ func execute(tool_name: String, arguments: Variant, source: String = SOURCE_CHAT
 	if typeof(result) != TYPE_DICTIONARY or not result.has("ok"):
 		result = ToolBase.fail("The tool failed unexpectedly; see the editor Output panel for details.")
 	_attach_new_dialogs(result, dialogs_before)
+	if tool.kind == ToolBase.KIND_WRITE:
+		var closed := close_missing_scene_tabs()
+		if not closed.is_empty() and typeof(result.get("result")) == TYPE_DICTIONARY:
+			result.result["closed_scene_tabs"] = closed
 	return _finish(info, result)
+
+
+## Closes editor tabs of scenes whose file is gone (deleted or moved, e.g. by a terminal
+## command). Godot marks such a tab unsaved and, before every run of the game, asks "Save
+## Scene As" for it, which stops the run until someone answers. Returns the closed paths.
+static func close_missing_scene_tabs() -> PackedStringArray:
+	var gone := PackedStringArray()
+	for path in EditorInterface.get_open_scenes():
+		if path.begins_with("res://") and not FileAccess.file_exists(path):
+			gone.append(path)
+	if gone.is_empty():
+		return gone
+	var root := EditorInterface.get_edited_scene_root()
+	var current := root.scene_file_path if root != null else ""
+	var closed := PackedStringArray()
+	for path in gone:
+		EditorInterface.open_scene_from_path(path)  # an open scene's tab is selected, even if its file is gone
+		var tab_root := EditorInterface.get_edited_scene_root()
+		if tab_root != null and tab_root.scene_file_path == path and EditorInterface.close_scene() == OK:
+			closed.append(path)
+	if current != "" and not current in gone:
+		EditorInterface.open_scene_from_path(current)
+	return closed
 
 
 ## Editor dialogs (errors, confirmations) on screen right now, Dradron's own windows excluded.

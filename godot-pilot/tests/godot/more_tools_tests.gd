@@ -5,6 +5,7 @@ extends RefCounted
 ##   node scripts/godot-test.mjs more_tools_tests.gd
 
 const Settings = preload("res://addons/dradron/settings.gd")
+const ToolExecutorScript = preload("res://addons/dradron/tools/tool_executor.gd")
 ## Split so move_file's reference update does not rewrite this running script.
 const GLOW := "res://t2/" + "glow.gdshader"
 const GLOW2 := "res://t2/sub/" + "glow2.gdshader"
@@ -523,6 +524,19 @@ func _test_build() -> void:
 	check(not BT.windowed_godot_in_command("godot --path . --export-release Windows build/game.exe"), "exports are allowed")
 	check(not BT.windowed_godot_in_command("godot4 --version"), "--version is allowed")
 	check(not BT.windowed_godot_in_command("cd godot-pilot && type godot.log && git status"), "folders and files named godot are not Godot")
+	# A scene deleted while its tab is open: the tab is closed, so running the game asks nothing.
+	var keep_open: Dictionary = await t("create_scene", {"path": "res://t2/stays.tscn", "root_type": "Node2D"})
+	var made: Dictionary = await t("create_scene", {"path": "res://t2/gone_view.tscn", "root_type": "Node2D"})
+	check(keep_open.ok and made.ok and "res://t2/gone_view.tscn" in EditorInterface.get_open_scenes(), "test scenes open", EditorInterface.get_open_scenes())
+	EditorInterface.open_scene_from_path("res://t2/stays.tscn")
+	var rm := "del /q t2\\gone_view.tscn" if OS.get_name() == "Windows" else "rm t2/gone_view.tscn"
+	var removed: Dictionary = await t("run_shell_command", {"command": rm})
+	check(not "res://t2/gone_view.tscn" in EditorInterface.get_open_scenes(), "the tab of a scene a command deleted is closed", EditorInterface.get_open_scenes())
+	check(removed.ok and "res://t2/gone_view.tscn" in removed.result.get("closed_scene_tabs", []), "the model is told which tab was closed", removed.get("result"))
+	check(EditorInterface.get_edited_scene_root() != null and EditorInterface.get_edited_scene_root().scene_file_path == "res://t2/stays.tscn", "the scene being edited stays selected")
+	check(ToolExecutorScript.close_missing_scene_tabs().is_empty(), "nothing else is closed")
+	EditorInterface.close_scene()
+	DirAccess.remove_absolute("res://t2/stays.tscn")
 	var windowed: Dictionary = await t("run_shell_command", {"command": "\"%s\" --path . res://main.tscn" % OS.get_executable_path()})
 	check(not windowed.ok and str(windowed.error).contains("--headless"), "run_shell_command refuses a windowed Godot", windowed)
 	var started := Time.get_ticks_msec()

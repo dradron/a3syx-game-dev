@@ -3,6 +3,7 @@ extends "tool_group.gd"
 ## Running the game and reading its output.
 
 const LogReader = preload("log_reader.gd")
+const ToolExecutor = preload("tool_executor.gd")
 
 const MAX_WAIT := 20.0
 
@@ -57,6 +58,9 @@ func _run(args: Dictionary, start: Callable) -> Dictionary:
 	var scan_deadline := Time.get_ticks_msec() + 15000
 	while efs != null and efs.is_scanning() and Time.get_ticks_msec() < scan_deadline:
 		await plugin.get_tree().process_frame
+	# Godot saves every open scene before it runs; a tab whose file is gone would stop the run
+	# with a "Save Scene As" dialog.
+	var closed := ToolExecutor.close_missing_scene_tabs()
 	var before := LogReader.editor_log_text()
 	start.call()
 	var wait := clampf(float(args.get("wait_seconds", 3.0)), 0.5, MAX_WAIT)
@@ -72,6 +76,8 @@ func _run(args: Dictionary, start: Callable) -> Dictionary:
 	}
 	if LogReader.debugger_break() != "":
 		result["paused_at_error"] = true
+	if not closed.is_empty():
+		result["closed_scene_tabs"] = closed
 	return ok(result)
 
 
