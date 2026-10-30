@@ -178,6 +178,17 @@ func _on_scene_saved(path: String) -> void:
 	ToolExecutor.DiskSync.note_saved(path)
 
 
+func _notification(what: int) -> void:
+	# Godot checks for files changed on disk when its window gets focus and opens its dialog a
+	# moment later; close it if it has nothing to report (see DiskSync.tidy_dialog).
+	if what == NOTIFICATION_APPLICATION_FOCUS_IN and executor != null and is_inside_tree():
+		get_tree().create_timer(0.3).timeout.connect(_tidy_disk_dialog)
+
+
+func _tidy_disk_dialog() -> void:
+	ToolExecutor.DiskSync.tidy_dialog()
+
+
 ## Remembers clicks in the editor's top bar (where the 2D / 3D / Script / Dradron buttons are),
 ## so a screen switch the user made is told apart from one a tool caused. Clicks in the chat
 ## (Approve, scrolling) do not count.

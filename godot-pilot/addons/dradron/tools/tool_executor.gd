@@ -83,7 +83,11 @@ func execute(tool_name: String, arguments: Variant, source: String = SOURCE_CHAT
 	tool_started.emit(info)
 	var dialogs_before := editor_dialogs()
 	var disk_before := DiskSync.snapshot() if tool.kind == ToolBase.KIND_WRITE else {}
+	if tool.kind == ToolBase.KIND_WRITE:
+		DiskSync.tools_running += 1
 	var result: Variant = await tool.handler.call(args)
+	if tool.kind == ToolBase.KIND_WRITE:
+		DiskSync.tools_running = maxi(0, DiskSync.tools_running - 1)
 	if typeof(result) != TYPE_DICTIONARY or not result.has("ok"):
 		result = ToolBase.fail("The tool failed unexpectedly; see the editor Output panel for details.")
 	_attach_new_dialogs(result, dialogs_before)

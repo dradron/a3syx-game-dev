@@ -564,6 +564,45 @@ func _test_build() -> void:
 	_store("res://t2/stays.tscn", "[gd_scene format=3]\n\n[node name=\"ChangedBehindTheEditor\" type=\"Node2D\"]\n")
 	check(await _focus_asks_about_disk(), "a change made behind Dradron's back is still asked about")
 	EditorInterface.reload_scene_from_path("res://t2/stays.tscn")
+	var DS: Script = ToolExecutorScript.DiskSync
+	# Godot asks while a tool is still changing files: closed, sync follows when the tool ends.
+	await plugin.get_tree().create_timer(1.1).timeout
+	_store("res://t2/stays.tscn", "[gd_scene format=3]
+
+[node name=\"MidTool\" type=\"Node2D\"]
+")
+	DS.tools_running = 1
+	check(await _focus_asks_about_disk(false), "control: Godot asks about a file a running tool changed")
+	check(DS.tidy_dialog() and not DS.disk_dialog().visible, "that question is closed while the tool runs")
+	DS.tools_running = 0
+	# Godot left its dialog open with an empty list after the files were back in step.
+	check(await _focus_asks_about_disk(false), "control: asked again once no tool runs")
+	EditorInterface.reload_scene_from_path("res://t2/stays.tscn")
+	DS.known_times.erase("res://t2/stays.tscn")
+	EditorInterface.get_base_control().get_parent().notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN)
+	await plugin.get_tree().process_frame
+	var dlg: ConfirmationDialog = DS.disk_dialog()
+	var tree: Tree = dlg.find_children("*", "Tree", true, false)[0]
+	check(dlg.visible and tree.get_root().get_child_count() == 0, "control: Godot keeps showing the dialog with an empty list")
+	plugin.notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN)
+	await plugin.get_tree().create_timer(0.6).timeout
+	check(not dlg.visible, "the empty dialog is closed when the editor gets focus")
+	# Godot asked about project.godot during a tool; when the tool's changes are loaded, the
+	# question goes away instead of listing files that are already in step.
+	var before: Dictionary = DS.snapshot()
+	await plugin.get_tree().create_timer(1.1).timeout
+	_store("res://project.godot", FileAccess.get_file_as_string("res://project.godot") + "
+[dradron_test]
+
+mid_tool=1
+")
+	check(await _focus_asks_about_disk(false), "control: Godot asks about project.godot")
+	DS.sync(before)
+	for i in 3:
+		await plugin.get_tree().process_frame
+	check(not dlg.visible and ProjectSettings.get_setting("dradron_test/mid_tool", 0) == 1, "after the tool, the change is loaded and the question closed")
+	ProjectSettings.set_setting("dradron_test/mid_tool", null)
+	ProjectSettings.save()
 	for f in ["changed_scene.txt", "project_original.txt", "project_changed.txt"]:
 		DirAccess.remove_absolute("res://t2/" + f)
 	EditorInterface.close_scene()
@@ -639,8 +678,8 @@ func _store(path: String, text: String) -> void:
 
 
 ## Sends the editor the "window got focus" notification and reports whether Godot showed its
-## "Files have been modified outside Godot" dialog (which is then closed again).
-func _focus_asks_about_disk() -> bool:
+## "Files have been modified outside Godot" dialog (closed again unless `close` is false).
+func _focus_asks_about_disk(close := true) -> bool:
 	var editor_node := EditorInterface.get_base_control().get_parent()
 	editor_node.notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN)
 	for i in 3:
@@ -649,5 +688,6 @@ func _focus_asks_about_disk() -> bool:
 	for d in ToolExecutorScript.editor_dialogs():
 		if d is ConfirmationDialog and (d as Window).title == "Files have been modified outside Godot":
 			asked = true
-			(d as Window).hide()
+			if close:
+				(d as Window).hide()
 	return asked
