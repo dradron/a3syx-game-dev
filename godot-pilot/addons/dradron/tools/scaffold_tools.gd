@@ -128,6 +128,7 @@ static func _save_scene(root: Node, path: String) -> Error:
 	refresh_file(path)
 	if path in EditorInterface.get_open_scenes():
 		EditorInterface.reload_scene_from_path(path)
+		DiskSync.note_saved(path)
 	return OK
 
 

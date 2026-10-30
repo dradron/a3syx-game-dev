@@ -87,6 +87,7 @@ func _enter_tree() -> void:
 	executor = ToolExecutor.new(registry)
 	executor.tool_started.connect(_on_tool_started)
 	executor.tool_finished.connect(_on_tool_finished)
+	scene_saved.connect(_on_scene_saved)
 
 	debugger_plugin = DebuggerPlugin.new()
 	add_debugger_plugin(debugger_plugin)
@@ -171,6 +172,10 @@ func _on_tool_finished(_info: Dictionary, _result: Dictionary) -> void:
 	_tools_running = maxi(0, _tools_running - 1)
 	# Some screen switches happen a moment after the tool returns (deferred by the editor).
 	_tool_grace_until = Time.get_ticks_msec() + 1000
+
+
+func _on_scene_saved(path: String) -> void:
+	ToolExecutor.DiskSync.note_saved(path)
 
 
 ## Remembers clicks in the editor's top bar (where the 2D / 3D / Script / Dradron buttons are),

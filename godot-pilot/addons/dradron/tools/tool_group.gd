@@ -5,6 +5,7 @@ extends RefCounted
 
 const ToolBase = preload("tool_base.gd")
 const JsonConvert = preload("json_convert.gd")
+const DiskSync = preload("disk_sync.gd")
 
 const PLUGIN_DIR := "res://addons/dradron/"
 
@@ -451,6 +452,7 @@ static func sync_after_write(path: String, content: String, previous: String = "
 			res.code = content
 	elif ext in ["tscn", "scn"] and path in EditorInterface.get_open_scenes():
 		EditorInterface.reload_scene_from_path(path)
+		DiskSync.note_saved(path)
 	return warning
 
 

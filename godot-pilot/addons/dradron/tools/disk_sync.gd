@@ -1,0 +1,80 @@
+@tool
+extends RefCounted
+## Keeps the editor in step with open scenes and project.godot when a tool changes them on
+## disk outside the editor (a terminal command, a headless Godot run, an export, a text edit).
+## Otherwise Godot asks "Files have been modified outside Godot" every time its window gets
+## focus, and saving from the editor would write its stale copy over the new file.
+
+const PROJECT_FILE := "res://project.godot"
+
+## Modified time of each scene file as the editor last saved or loaded it (via Dradron).
+static var known_times := {}
+
+
+## Called from EditorPlugin.scene_saved: the editor's copy matches the file.
+static func note_saved(path: String) -> void:
+	known_times[path] = FileAccess.get_modified_time(path)
+
+
+## Modified times of the open scenes and project.godot, plus project.godot's text, taken
+## before a tool runs.
+static func snapshot() -> Dictionary:
+	var times := {}
+	for path in EditorInterface.get_open_scenes():
+		if path.begins_with("res://") and FileAccess.file_exists(path):
+			times[path] = FileAccess.get_modified_time(path)
+	return {"times": times, "project_time": FileAccess.get_modified_time(PROJECT_FILE), "project_text": FileAccess.get_file_as_string(PROJECT_FILE)}
+
+
+## Reloads what changed on disk since `before`. A scene tab with unsaved edits of its own is
+## left alone (that is a real conflict, and Godot asks about it). Returns the files reloaded.
+static func sync(before: Dictionary) -> PackedStringArray:
+	var synced := PackedStringArray()
+	var unsaved := PackedStringArray()
+	if EditorInterface.has_method("get_unsaved_scenes"):
+		unsaved = EditorInterface.call("get_unsaved_scenes")
+	for path: String in before.times:
+		if not FileAccess.file_exists(path) or not path in EditorInterface.get_open_scenes():
+			continue
+		var now := FileAccess.get_modified_time(path)
+		if now == before.times[path] or known_times.get(path, -1) == now:
+			continue  # unchanged, or saved by the editor itself
+		if not EditorInterface.has_method("get_unsaved_scenes") or path in unsaved:
+			continue
+		EditorInterface.reload_scene_from_path(path)
+		known_times[path] = now
+		synced.append(path)
+	if FileAccess.get_modified_time(PROJECT_FILE) != before.project_time:
+		apply_project_file(str(before.project_text))
+		synced.append(PROJECT_FILE)
+	return synced
+
+
+## Loads project.godot as changed on disk into the editor's ProjectSettings (like Godot's own
+## "Reload from disk"), then saves, so the editor's copy and the file agree again.
+## `previous_text` is the file before the change: settings removed from it are reset.
+static func apply_project_file(previous_text: String) -> void:
+	var now := ConfigFile.new()
+	if now.load(PROJECT_FILE) != OK:
+		return
+	var present := {}
+	for section in now.get_sections():
+		if section == "":
+			continue
+		for key in now.get_section_keys(section):
+			var setting := section + "/" + key
+			present[setting] = true
+			var value: Variant = now.get_value(section, key)
+			var current: Variant = ProjectSettings.get_setting(setting) if ProjectSettings.has_setting(setting) else null
+			if typeof(current) != typeof(value) or current != value:
+				ProjectSettings.set_setting(setting, value)
+	var old := ConfigFile.new()
+	if old.parse(previous_text) == OK:
+		for section in old.get_sections():
+			if section == "":
+				continue
+			for key in old.get_section_keys(section):
+				var setting := section + "/" + key
+				if not present.has(setting) and ProjectSettings.has_setting(setting):
+					ProjectSettings.set_setting(setting, null)
+	ProjectSettings.save()

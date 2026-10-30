@@ -43,6 +43,7 @@ func _reload_scene(_args: Dictionary) -> Dictionary:
 	if path == "":
 		return fail("The edited scene has never been saved, so there is nothing to reload.")
 	EditorInterface.reload_scene_from_path(path)
+	DiskSync.note_saved(path)
 	return ok({"scene_path": path})
 
 

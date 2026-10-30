@@ -535,6 +535,37 @@ func _test_build() -> void:
 	check(removed.ok and "res://t2/gone_view.tscn" in removed.result.get("closed_scene_tabs", []), "the model is told which tab was closed", removed.get("result"))
 	check(EditorInterface.get_edited_scene_root() != null and EditorInterface.get_edited_scene_root().scene_file_path == "res://t2/stays.tscn", "the scene being edited stays selected")
 	check(ToolExecutorScript.close_missing_scene_tabs().is_empty(), "nothing else is closed")
+	# A command changes the open scene and project.godot on disk: the editor takes the new
+	# versions, so Godot does not ask "Files have been modified outside Godot".
+	# Written fresh (not copied: copy keeps the source file's modified time).
+	var copy := "type \"%s\" > \"%s\"" if OS.get_name() == "Windows" else "cat '%s' > '%s'"
+	var win := func(p: String) -> String: return p.replace("/", "\\") if OS.get_name() == "Windows" else p
+	_store("res://t2/changed_scene.txt", "[gd_scene format=3]\n\n[node name=\"ChangedOnDisk\" type=\"Node2D\"]\n")
+	await plugin.get_tree().create_timer(1.1).timeout  # modified times count whole seconds
+	var changed: Dictionary = await t("run_shell_command", {"command": copy % [win.call("t2/changed_scene.txt"), win.call("t2/stays.tscn")]})
+	check(EditorInterface.get_edited_scene_root() != null and EditorInterface.get_edited_scene_root().name == "ChangedOnDisk", "an open scene a command rewrote is reloaded", EditorInterface.get_edited_scene_root())
+	check("res://t2/stays.tscn" in changed.result.get("reloaded_in_editor", []), "the model is told it was reloaded", changed.get("result"))
+	var project_text := FileAccess.get_file_as_string("res://project.godot")
+	_store("res://t2/project_original.txt", project_text)
+	_store("res://t2/project_changed.txt", project_text + "\n[dradron_test]\n\ndisk_sync=\"yes\"\n")
+	await plugin.get_tree().create_timer(1.1).timeout
+	await t("run_shell_command", {"command": copy % [win.call("t2/project_changed.txt"), "project.godot"]})
+	check(ProjectSettings.get_setting("dradron_test/disk_sync", "") == "yes", "a setting a command added to project.godot is loaded")
+	await plugin.get_tree().create_timer(1.1).timeout
+	await t("run_shell_command", {"command": copy % [win.call("t2/project_original.txt"), "project.godot"]})
+	check(not ProjectSettings.has_setting("dradron_test/disk_sync"), "a setting a command removed is removed")
+	check(not FileAccess.get_file_as_string("res://project.godot").contains("dradron_test"), "project.godot stays as the command left it")
+	var idle: Dictionary = await t("run_shell_command", {"command": "echo nothing"})
+	check(not idle.result.has("reloaded_in_editor"), "nothing is reloaded when nothing changed", idle.get("result"))
+	# What Godot does when its window gets focus again: no "modified outside Godot" question.
+	check(not await _focus_asks_about_disk(), "coming back to the editor asks nothing after the commands")
+	# Control: a change Dradron did not make is still noticed by Godot (the check works).
+	await plugin.get_tree().create_timer(1.1).timeout
+	_store("res://t2/stays.tscn", "[gd_scene format=3]\n\n[node name=\"ChangedBehindTheEditor\" type=\"Node2D\"]\n")
+	check(await _focus_asks_about_disk(), "a change made behind Dradron's back is still asked about")
+	EditorInterface.reload_scene_from_path("res://t2/stays.tscn")
+	for f in ["changed_scene.txt", "project_original.txt", "project_changed.txt"]:
+		DirAccess.remove_absolute("res://t2/" + f)
 	EditorInterface.close_scene()
 	DirAccess.remove_absolute("res://t2/stays.tscn")
 	var windowed: Dictionary = await t("run_shell_command", {"command": "\"%s\" --path . res://main.tscn" % OS.get_executable_path()})
@@ -599,3 +630,24 @@ func _test_runtime() -> void:
 	check(perf.ok and perf.result.frames > 0 and perf.result.nodes > 0, "game_get_performance", perf.get("result"))
 	await t("stop_project")
 	await frames(10)
+
+
+func _store(path: String, text: String) -> void:
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_string(text)
+	f.close()
+
+
+## Sends the editor the "window got focus" notification and reports whether Godot showed its
+## "Files have been modified outside Godot" dialog (which is then closed again).
+func _focus_asks_about_disk() -> bool:
+	var editor_node := EditorInterface.get_base_control().get_parent()
+	editor_node.notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN)
+	for i in 3:
+		await plugin.get_tree().process_frame
+	var asked := false
+	for d in ToolExecutorScript.editor_dialogs():
+		if d is ConfirmationDialog and (d as Window).title == "Files have been modified outside Godot":
+			asked = true
+			(d as Window).hide()
+	return asked

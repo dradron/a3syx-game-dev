@@ -6,6 +6,7 @@ extends RefCounted
 
 const Settings = preload("../settings.gd")
 const ToolBase = preload("tool_base.gd")
+const DiskSync = preload("disk_sync.gd")
 
 const SOURCE_CHAT := "chat"
 const SOURCE_MCP := "mcp"
@@ -81,14 +82,19 @@ func execute(tool_name: String, arguments: Variant, source: String = SOURCE_CHAT
 			return _finish(info, ToolBase.fail("The user rejected this %s call." % tool.name))
 	tool_started.emit(info)
 	var dialogs_before := editor_dialogs()
+	var disk_before := DiskSync.snapshot() if tool.kind == ToolBase.KIND_WRITE else {}
 	var result: Variant = await tool.handler.call(args)
 	if typeof(result) != TYPE_DICTIONARY or not result.has("ok"):
 		result = ToolBase.fail("The tool failed unexpectedly; see the editor Output panel for details.")
 	_attach_new_dialogs(result, dialogs_before)
 	if tool.kind == ToolBase.KIND_WRITE:
 		var closed := close_missing_scene_tabs()
-		if not closed.is_empty() and typeof(result.get("result")) == TYPE_DICTIONARY:
-			result.result["closed_scene_tabs"] = closed
+		var reloaded := DiskSync.sync(disk_before)
+		if typeof(result.get("result")) == TYPE_DICTIONARY:
+			if not closed.is_empty():
+				result.result["closed_scene_tabs"] = closed
+			if not reloaded.is_empty():
+				result.result["reloaded_in_editor"] = reloaded
 	return _finish(info, result)
 
 
