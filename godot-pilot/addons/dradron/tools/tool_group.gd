@@ -478,6 +478,8 @@ static func _sync_script_editor_tabs(path: String, content: String, previous: St
 			var line := code.get_caret_line()
 			code.text = content
 			code.set_caret_line(mini(line, code.get_line_count() - 1))
+			# The tab now matches the file: not "unsaved", or Godot would ask about it.
+			code.tag_saved_version()
 			return ""
 	return "%s is open in the Script editor with unsaved changes; saving there would overwrite this write." % path
 

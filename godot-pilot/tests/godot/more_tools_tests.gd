@@ -603,6 +603,55 @@ mid_tool=1
 	check(not dlg.visible and ProjectSettings.get_setting("dradron_test/mid_tool", 0) == 1, "after the tool, the change is loaded and the question closed")
 	ProjectSettings.set_setting("dradron_test/mid_tool", null)
 	ProjectSettings.save()
+	# Open scripts: with "Auto Reload Scripts on External Change" off (as the user has it),
+	# Godot asks about every open script a tool changed. Dradron reloads those tabs itself.
+	var es := EditorInterface.get_editor_settings()
+	var auto_key := "text_editor/behavior/files/auto_reload_scripts_on_external_change"
+	var auto_before: Variant = es.get_setting(auto_key)
+	es.set_setting(auto_key, false)
+	var made_script: Dictionary = await t("write_file", {"path": "res://t2/watched.gd", "content": "extends Node
+
+var version := 1
+"})
+	EditorInterface.edit_script(load("res://t2/watched.gd"))
+	await plugin.get_tree().process_frame
+	check(made_script.ok and _script_tab_text("var version") != "", "script open in the Script editor")
+	await plugin.get_tree().create_timer(1.1).timeout
+	_store("res://t2/watched.gd", "extends Node
+
+var version := 2
+")
+	check(await _script_focus_asks(), "control: Godot asks about an open script changed behind its back")
+	DS.reload_script_tabs()
+	await plugin.get_tree().create_timer(1.1).timeout
+	_store("res://t2/watched_new.txt", "extends Node
+
+var version := 3
+")
+	var rewrote: Dictionary = await t("run_shell_command", {"command": copy % [win.call("t2/watched_new.txt"), win.call("t2/watched.gd")]})
+	check(_script_tab_text("var version").contains("version := 3"), "an open script a command rewrote shows the new text", _script_tab_text("var version"))
+	check("res://t2/watched.gd" in rewrote.result.get("reloaded_in_editor", []), "the model is told the script was reloaded", rewrote.get("result"))
+	check(not await _script_focus_asks(), "coming back to the editor asks nothing about it")
+	await plugin.get_tree().create_timer(1.1).timeout
+	var edited: Dictionary = await t("edit_file", {"path": "res://t2/watched.gd", "old_text": "version := 3", "new_text": "version := 4"})
+	check(edited.ok and _script_tab_text("var version").contains("version := 4"), "edit_file updates the open tab", _script_tab_text("var version"))
+	check(not await _script_focus_asks(), "and Godot asks nothing about the edited script")
+	check(es.get_setting(auto_key) == false, "the user's auto-reload setting is left as it was")
+	# A tab with unsaved edits of its own is a real conflict: Godot still asks.
+	var code := _script_code("var version")
+	code.text = code.text + "
+# typed by the user
+"
+	await plugin.get_tree().create_timer(1.1).timeout
+	await t("run_shell_command", {"command": copy % [win.call("t2/watched_new.txt"), win.call("t2/watched.gd")]})
+	await plugin.get_tree().process_frame
+	check(_script_tab_text("var version").contains("typed by the user"), "unsaved edits in a tab are not thrown away")
+	check(await _script_focus_asks(), "Godot asks about the conflict")
+	code.text = FileAccess.get_file_as_string("res://t2/watched.gd")
+	code.tag_saved_version()
+	DS.reload_script_tabs()
+	es.set_setting(auto_key, auto_before)
+	DirAccess.remove_absolute("res://t2/watched_new.txt")
 	for f in ["changed_scene.txt", "project_original.txt", "project_changed.txt"]:
 		DirAccess.remove_absolute("res://t2/" + f)
 	EditorInterface.close_scene()
@@ -690,4 +739,31 @@ func _focus_asks_about_disk(close := true) -> bool:
 			asked = true
 			if close:
 				(d as Window).hide()
+	return asked
+
+
+## The Script editor's text of the open tab that contains `marker`.
+func _script_code(marker: String) -> TextEdit:
+	for ed in EditorInterface.get_script_editor().get_open_script_editors():
+		var code := ed.get_base_editor() as TextEdit
+		if code != null and code.text.contains(marker):
+			return code
+	return null
+
+
+func _script_tab_text(marker: String) -> String:
+	var code := _script_code(marker)
+	return code.text if code != null else ""
+
+
+## Sends the Script editor the "window got focus" notification and reports whether it asked
+## about scripts changed on disk (the question is closed again).
+func _script_focus_asks() -> bool:
+	EditorInterface.get_script_editor().notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN)
+	for i in 3:
+		await plugin.get_tree().process_frame
+	var dialog: ConfirmationDialog = ToolExecutorScript.DiskSync.script_dialog()
+	var asked := dialog != null and dialog.visible
+	if asked:
+		dialog.hide()
 	return asked
