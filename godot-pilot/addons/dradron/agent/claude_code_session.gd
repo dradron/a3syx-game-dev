@@ -14,6 +14,7 @@ extends RefCounted
 signal stream_event(event: Dictionary)  # {type: "text"|"thinking"|"turn_start"|"tool_use"|"status"|"usage", ...}
 
 const ToolGroup = preload("../tools/tool_group.gd")
+const JsonConvert = preload("../tools/json_convert.gd")
 const SERVER_NAME := "dradron"
 const WEB_TOOLS := ["WebSearch", "WebFetch"]
 const STARTUP_TIMEOUT_MS := 60000
@@ -123,6 +124,19 @@ static func start_login(configured_path: String = "") -> int:
 ## Sends one user message (text plus optional images [{data, media_type}]) and streams the
 ## reply. opts: { exe, model, effort, system_prompt, mcp_url, token, tree }.
 ## Returns { ok, text, error, cancelled, cost_usd }.
+## One user message as a line of Claude Code's stream-json input. Written with
+## JsonConvert.stringify: Godot's JSON.stringify leaves control characters (e.g. the ESC of
+## terminal colour codes in pasted output or editor context) unescaped, and Claude Code then
+## rejects the line ("Error parsing streaming input line").
+static func input_line(prompt: String, images: Array = []) -> String:
+	var blocks: Array = []
+	for img in images:
+		blocks.append({"type": "image", "source": {"type": "base64", "media_type": str(img.get("media_type", "image/png")), "data": str(img.data)}})
+	var text := JsonConvert.strip_ansi(prompt)
+	blocks.append({"type": "text", "text": text if text != "" else "Please look at the attached image."})
+	return JsonConvert.stringify({"type": "user", "message": {"role": "user", "content": blocks}}) + "\n"
+
+
 func send_turn(prompt: String, opts: Dictionary, images: Array = []) -> Dictionary:
 	var tree: SceneTree = opts.tree
 	_cancelled = false
@@ -132,12 +146,7 @@ func send_turn(prompt: String, opts: Dictionary, images: Array = []) -> Dictiona
 		if err != "":
 			running = false
 			return {"ok": false, "text": "", "error": err, "cancelled": false}
-	var blocks: Array = []
-	for img in images:
-		blocks.append({"type": "image", "source": {"type": "base64", "media_type": str(img.get("media_type", "image/png")), "data": str(img.data)}})
-	blocks.append({"type": "text", "text": prompt if prompt != "" else "Please look at the attached image."})
-	var msg := {"type": "user", "message": {"role": "user", "content": blocks}}
-	_stdio.store_string(JSON.stringify(msg) + "\n")
+	_stdio.store_string(input_line(prompt, images))
 	_stdio.flush()
 	var state := {"text": "", "done": false, "result": {}, "started": Time.get_ticks_msec(), "got_init": false, "blocks": {}}
 	while not state.done:
@@ -235,7 +244,7 @@ func _start(opts: Dictionary) -> String:
 	f = FileAccess.open(_mcp_config_path, FileAccess.WRITE)
 	if f == null:
 		return "Could not write the MCP config"
-	f.store_string(JSON.stringify({"mcpServers": {SERVER_NAME: {
+	f.store_string(JsonConvert.stringify({"mcpServers": {SERVER_NAME: {
 		"type": "http",
 		"url": opts.mcp_url,
 		"headers": {"Authorization": "Bearer " + str(opts.token), "X-Dradron-Source": "claude_code"},

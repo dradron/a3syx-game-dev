@@ -25,6 +25,7 @@ func run(p: EditorPlugin) -> void:
 	Settings.set_value("bridge/port", 31000 + randi() % 8000)
 	Settings.set_value("bridge/http_port", 41000 + randi() % 8000)
 	plugin.restart_bridge()
+	_test_input_line()
 	print("\n-- built-in MCP endpoint")
 	var http: Node = plugin.mcp_http
 	check(http.is_listening(), "MCP HTTP endpoint listening at " + http.get_url())
@@ -234,3 +235,42 @@ func _post(port: int, body: Dictionary, token: String, origin: String = "") -> D
 		else:
 			buf.append_array(chunk)
 	return {"code": c.get_response_code(), "json": JSON.parse_string(buf.get_string_from_utf8()) if buf.size() > 0 else null}
+
+
+## A message with control characters (terminal colour codes from pasted output, a stray
+## character from a log) must still be one valid stream-json line: Claude Code otherwise
+## reports "Error parsing streaming input line ... SyntaxError" and the message is lost.
+func _test_input_line() -> void:
+	print("\n-- stream-json input line")
+	var esc := char(27)
+	var prompt := "Fix this:\n%s[31mERROR%s[0m at line 3\tbell%s and %s unit-sep" % [esc, esc, char(7), char(31)]
+	var line: String = ClaudeCodeSession.input_line(prompt, [{"data": "aGk=", "media_type": "image/png"}])
+	check(line.ends_with("\n") and line.count("\n") == 1, "one line per message")
+	var raw := false
+	for i in line.length() - 1:
+		if line.unicode_at(i) < 32:
+			raw = true
+	check(not raw, "no raw control characters in the line")
+	var msg: Variant = JSON.parse_string(line)
+	var text := ""
+	if typeof(msg) == TYPE_DICTIONARY:
+		text = str(msg.message.content[-1].text)
+	check(text.contains("ERROR at line 3") and not text.contains(esc), "colour codes are stripped, the text is kept", text)
+	check(text.contains(char(7)) and text.contains(char(31)), "other control characters survive, escaped")
+	# Node's JSON.parse is as strict as Claude Code's: the line it rejected parses now.
+	var node_ok := _node_parses(line)
+	if node_ok != "":
+		check(node_ok == "ok", "a strict JSON parser accepts the line", node_ok)
+		check(_node_parses(JSON.stringify({"text": prompt}) + "\n") == "bad", "control: Godot's JSON.stringify output is rejected by the strict parser")
+
+
+## "ok" / "bad" from node's JSON.parse, or "" when node is not installed.
+func _node_parses(line: String) -> String:
+	var path := OS.get_cache_dir().path_join("dradron_input_line.json")
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_string(line)
+	f.close()
+	var out: Array = []
+	var code := OS.execute("node", ["-e", "try{JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));console.log('ok')}catch(e){console.log('bad')}", path], out)
+	DirAccess.remove_absolute(path)
+	return "".join(out).strip_edges() if code == 0 else ""
