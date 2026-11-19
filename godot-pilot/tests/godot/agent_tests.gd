@@ -177,6 +177,13 @@ func _test_conversions() -> void:
 	check(not Anthropic.new(cfg).build_body("sys", history, []).has("tools"), "no web tools when web access is off")
 	cfg.model = "claude-haiku-5-5"
 	check(not Anthropic.new(cfg).build_body("sys", history, []).has("fallbacks"), "no fallbacks for Haiku")
+	# Claude Fable is offered next to the other models, in subscription mode and with an API key.
+	cfg.model = "claude-fable-5-2"
+	var fable_body: Dictionary = Anthropic.new(cfg).build_body("sys", history, [])
+	check(fable_body.get("fallbacks") == "default" and not fable_body.has("thinking") and not fable_body.has("temperature") and not fable_body.has("tool_choice"), "Fable 5.2 body: fallbacks, no thinking/temperature/tool_choice", fable_body.keys())
+	check("fable" in Settings.MODEL_PRESETS.claude_code and Settings.model_version("fable").begins_with("claude-fable-"), "Claude Code picker offers fable", Settings.model_version("fable"))
+	check("claude-fable-5-2" in Settings.MODEL_PRESETS.anthropic, "API key picker offers Claude Fable 5.2")
+	check(plugin.dock.pretty_model(Settings.model_version("fable")).begins_with("Claude Fable 5"), "Fable gets a readable name", plugin.dock.pretty_model(Settings.model_version("fable")))
 
 
 func _test_markdown() -> void:

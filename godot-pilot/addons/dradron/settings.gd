@@ -57,14 +57,14 @@ const DEFAULTS := {
 
 ## What Claude Code's short model names currently point to. Updated from what Claude Code
 ## actually reports (see remember_model), so newer releases show up without a plugin update.
-const CLAUDE_CODE_ALIASES := {"sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5", "haiku": "claude-haiku-5-5"}
+const CLAUDE_CODE_ALIASES := {"fable": "claude-fable-5-2", "sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5", "haiku": "claude-haiku-5-5"}
 
 ## Suggested models per provider, shown in the dock's model dropdown.
 const MODEL_PRESETS := {
-	"anthropic": ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"],
+	"anthropic": ["claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2", "claude-haiku-5-5"],
 	"openai": [],
 	"ollama": [],
-	"claude_code": ["sonnet", "opus", "haiku"],
+	"claude_code": ["sonnet", "opus", "fable", "haiku"],
 }
 
 

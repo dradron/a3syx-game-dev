@@ -452,7 +452,7 @@ func _select_provider(p: String) -> void:
 	if cc:
 		_refresh_claude_status()
 	_fill_model_list(Settings.MODEL_PRESETS.get(p, []))
-	_model.placeholder_text = {"claude_code": "sonnet, opus, haiku or a full model id", "anthropic": "claude-sonnet-5-5", "openai": "e.g. a model id from your server", "ollama": "e.g. qwen2.5-coder:14b"}[p]
+	_model.placeholder_text = {"claude_code": "sonnet, opus, fable, haiku or a full model id", "anthropic": "claude-sonnet-5-5", "openai": "e.g. a model id from your server", "ollama": "e.g. qwen2.5-coder:14b"}[p]
 
 
 func _save() -> void:

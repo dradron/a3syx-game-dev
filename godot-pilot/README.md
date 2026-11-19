@@ -72,7 +72,7 @@ Click the gear button in the dock to open the settings.
 | Provider | What to set |
 |---|---|
 | **Claude subscription** (default) | Click **Sign in with Claude**. See [below](#use-your-claude-subscription). |
-| **Anthropic API key** | API key. The default model is `claude-sonnet-5-5`; the dropdown also offers `claude-opus-5-5` and `claude-haiku-5-5`. **Effort** controls how much the model thinks before answering. |
+| **Anthropic API key** | API key. The default model is `claude-sonnet-5-5`; the dropdown also offers `claude-opus-5-5`, `claude-fable-5-2` (Anthropic's most capable model, priced above Opus) and `claude-haiku-5-5`. **Effort** controls how much the model thinks before answering. |
 | **OpenAI-compatible** | Base URL (`https://api.openai.com/v1`, `https://openrouter.ai/api/v1`, `http://localhost:1234/v1` for LM Studio, …), an API key if the server needs one, and a model. Click **Fetch models** to list what the server offers. |
 | **Ollama** | Base URL (default `http://localhost:11434`) and a model that supports tool calling. Click **Fetch models** to list the installed ones. |
 
@@ -96,7 +96,7 @@ Expect local models to handle small, clear tasks ("add a player with arrow-key m
 
 Notes on Claude:
 - Current Claude models choose for themselves how much to think. Dradron sets the depth with *Effort* and never sends `temperature`, because these models reject it.
-- On the official API, Opus 5.5 and Sonnet 5.5 requests opt into Anthropic's server-side refusal fallback. A declined request is retried on Anthropic's recommended fallback model. You can turn this off in Settings.
+- On the official API, Opus 5.5, Sonnet 5.5 and Fable 5.2 requests opt into Anthropic's server-side refusal fallback. A declined request is retried on Anthropic's recommended fallback model. You can turn this off in Settings.
 
 ## Use your Claude subscription
 
