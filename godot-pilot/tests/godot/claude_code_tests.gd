@@ -26,6 +26,7 @@ func run(p: EditorPlugin) -> void:
 	Settings.set_value("bridge/http_port", 41000 + randi() % 8000)
 	plugin.restart_bridge()
 	_test_input_line()
+	await _test_model_switch()
 	print("\n-- built-in MCP endpoint")
 	var http: Node = plugin.mcp_http
 	check(http.is_listening(), "MCP HTTP endpoint listening at " + http.get_url())
@@ -274,3 +275,35 @@ func _node_parses(line: String) -> String:
 	var code := OS.execute("node", ["-e", "try{JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));console.log('ok')}catch(e){console.log('bad')}", path], out)
 	DirAccess.remove_absolute(path)
 	return "".join(out).strip_edges() if code == 0 else ""
+
+
+
+## Picking another model (or effort) while Claude Code is running must restart it: the model is
+## fixed when the process starts, so the old one would keep answering ("Opus 5.5 (fable)").
+func _test_model_switch() -> void:
+	print("
+-- switching model restarts Claude Code")
+	var a := {"model": "opus", "effort": "high", "web": false}
+	check(ClaudeCodeSession.launch_key(a) != ClaudeCodeSession.launch_key({"model": "fable", "effort": "high", "web": false}), "a different model needs a new process")
+	check(ClaudeCodeSession.launch_key(a) != ClaudeCodeSession.launch_key({"model": "opus", "effort": "max", "web": false}), "a different effort needs a new process")
+	check(ClaudeCodeSession.launch_key(a) == ClaudeCodeSession.launch_key({"model": "opus", "effort": "high", "web": false, "token": "x"}), "other options reuse the process")
+	# A stand-in for a Claude Code process started with Opus.
+	var session: RefCounted = ClaudeCodeSession.new()
+	var stand_in := OS.create_process("ping", ["-n", "60", "127.0.0.1"] if OS.get_name() == "Windows" else ["-c", "60", "127.0.0.1"])
+	session._pid = stand_in
+	session._launch_key = ClaudeCodeSession.launch_key(a)
+	session.session_id = "conversation-1"
+	var r: Dictionary = await session.send_turn("hi", {"tree": plugin.get_tree(), "model": "fable", "effort": "high", "web": false, "exe": ""})
+	check(not OS.is_process_running(stand_in), "the process started with the old model is stopped")
+	check(not r.ok and session.session_id == "conversation-1", "the conversation id is kept for --resume", session.session_id)
+	if OS.is_process_running(stand_in):
+		OS.kill(stand_in)
+	# A wrong mapping learned earlier is ignored, and a new one is not learned.
+	var saved: Variant = Settings.get_value("claude_code/resolved_models")
+	Settings.set_value("claude_code/resolved_models", {"fable": "claude-opus-5-5"})
+	check(Settings.model_version("fable").begins_with("claude-fable-"), "a saved fable -> Opus mapping is ignored", Settings.model_version("fable"))
+	Settings.remember_model("opus", "claude-fable-5-2")
+	check(not Settings.get_value("claude_code/resolved_models").has("opus"), "a reply from another model family is not learned")
+	Settings.remember_model("fable", "claude-fable-5-3")
+	check(Settings.model_version("fable") == "claude-fable-5-3", "a newer Fable behind the alias is learned")
+	Settings.set_value("claude_code/resolved_models", saved)

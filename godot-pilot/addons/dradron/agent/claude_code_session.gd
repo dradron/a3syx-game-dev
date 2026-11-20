@@ -24,6 +24,7 @@ var running := false
 
 var _pid := -1
 var _exe_name := ""
+var _launch_key := ""  # launch_key() of the running process
 var _stdio: FileAccess = null
 var _stderr: FileAccess = null
 var _threads: Array[Thread] = []
@@ -141,6 +142,10 @@ func send_turn(prompt: String, opts: Dictionary, images: Array = []) -> Dictiona
 	var tree: SceneTree = opts.tree
 	_cancelled = false
 	running = true
+	# Model, effort and web access are fixed when the process starts: after a change, start it
+	# again (the conversation continues via --resume) instead of answering with the old model.
+	if _is_alive() and launch_key(opts) != _launch_key:
+		stop()
 	if not _is_alive():
 		var err := _start(opts)
 		if err != "":
@@ -225,7 +230,13 @@ static func process_name(pid: int) -> String:
 	return "".join(out).strip_edges().get_file().to_lower()
 
 
+## The start options a running process cannot change.
+static func launch_key(opts: Dictionary) -> String:
+	return "%s|%s|%s" % [opts.get("model", ""), opts.get("effort", ""), bool(opts.get("web", false))]
+
+
 func _start(opts: Dictionary) -> String:
+	_launch_key = launch_key(opts)
 	var exe: String = opts.get("exe", "")
 	if exe == "":
 		return "Claude Code was not found. Install it (npm install -g @anthropic-ai/claude-code, or see claude.com/claude-code), then sign in from Dradron settings."

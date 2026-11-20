@@ -176,14 +176,21 @@ static func model_version(name: String) -> String:
 	if name.begins_with("claude-"):
 		return name
 	var learned: Variant = get_value("claude_code/resolved_models")
-	if typeof(learned) == TYPE_DICTIONARY and learned.has(name):
+	if typeof(learned) == TYPE_DICTIONARY and learned.has(name) and same_family(name, str(learned[name])):
 		return str(learned[name])
 	return str(CLAUDE_CODE_ALIASES.get(name, ""))
 
 
+## Whether a model id belongs to a Claude Code alias ("fable" -> "claude-fable-5-2"). A
+## different family means the reply came from another model than the one asked for (e.g. a
+## process still running with the previous model), so it must not be learned.
+static func same_family(name: String, model_id: String) -> bool:
+	return not CLAUDE_CODE_ALIASES.has(name) or model_id.begins_with("claude-%s-" % name)
+
+
 ## Records which model a Claude Code name resolved to, as reported by Claude Code itself.
 static func remember_model(name: String, model_id: String) -> void:
-	if name == "" or model_id == "" or name == model_id:
+	if name == "" or model_id == "" or name == model_id or not same_family(name, model_id):
 		return
 	var learned: Variant = get_value("claude_code/resolved_models")
 	var d: Dictionary = learned.duplicate() if typeof(learned) == TYPE_DICTIONARY else {}
