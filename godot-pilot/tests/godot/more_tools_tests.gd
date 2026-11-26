@@ -527,12 +527,18 @@ func _test_build() -> void:
 	# A scene deleted while its tab is open: the tab is closed, so running the game asks nothing.
 	var keep_open: Dictionary = await t("create_scene", {"path": "res://t2/stays.tscn", "root_type": "Node2D"})
 	var made: Dictionary = await t("create_scene", {"path": "res://t2/gone_view.tscn", "root_type": "Node2D"})
-	check(keep_open.ok and made.ok and "res://t2/gone_view.tscn" in EditorInterface.get_open_scenes(), "test scenes open", EditorInterface.get_open_scenes())
+	# Closing tabs (EditorInterface.close_scene) and telling which tabs have unsaved edits
+	# (get_unsaved_scenes) need a newer Godot than 4.3; there those parts are left out.
+	var modern := EditorInterface.has_method("close_scene") and EditorInterface.has_method("get_unsaved_scenes")
+	check(keep_open.ok and made.ok and (not modern or "res://t2/gone_view.tscn" in EditorInterface.get_open_scenes()), "test scenes open", EditorInterface.get_open_scenes())
 	EditorInterface.open_scene_from_path("res://t2/stays.tscn")
 	var rm := "del /q t2\\gone_view.tscn" if OS.get_name() == "Windows" else "rm t2/gone_view.tscn"
 	var removed: Dictionary = await t("run_shell_command", {"command": rm})
-	check(not "res://t2/gone_view.tscn" in EditorInterface.get_open_scenes(), "the tab of a scene a command deleted is closed", EditorInterface.get_open_scenes())
-	check(removed.ok and "res://t2/gone_view.tscn" in removed.result.get("closed_scene_tabs", []), "the model is told which tab was closed", removed.get("result"))
+	if EditorInterface.has_method("close_scene"):  # Godot 4.4+
+		check(not "res://t2/gone_view.tscn" in EditorInterface.get_open_scenes(), "the tab of a scene a command deleted is closed", EditorInterface.get_open_scenes())
+		check(removed.ok and "res://t2/gone_view.tscn" in removed.result.get("closed_scene_tabs", []), "the model is told which tab was closed", removed.get("result"))
+	else:
+		check(removed.ok and not removed.result.has("closed_scene_tabs"), "Godot 4.3: tabs are left alone (no close_scene)", removed.get("result"))
 	check(EditorInterface.get_edited_scene_root() != null and EditorInterface.get_edited_scene_root().scene_file_path == "res://t2/stays.tscn", "the scene being edited stays selected")
 	check(ToolExecutorScript.close_missing_scene_tabs().is_empty(), "nothing else is closed")
 	# A command changes the open scene and project.godot on disk: the editor takes the new
@@ -543,8 +549,11 @@ func _test_build() -> void:
 	_store("res://t2/changed_scene.txt", "[gd_scene format=3]\n\n[node name=\"ChangedOnDisk\" type=\"Node2D\"]\n")
 	await plugin.get_tree().create_timer(1.1).timeout  # modified times count whole seconds
 	var changed: Dictionary = await t("run_shell_command", {"command": copy % [win.call("t2/changed_scene.txt"), win.call("t2/stays.tscn")]})
-	check(EditorInterface.get_edited_scene_root() != null and EditorInterface.get_edited_scene_root().name == "ChangedOnDisk", "an open scene a command rewrote is reloaded", EditorInterface.get_edited_scene_root())
-	check("res://t2/stays.tscn" in changed.result.get("reloaded_in_editor", []), "the model is told it was reloaded", changed.get("result"))
+	if modern:
+		check(EditorInterface.get_edited_scene_root() != null and EditorInterface.get_edited_scene_root().name == "ChangedOnDisk", "an open scene a command rewrote is reloaded", EditorInterface.get_edited_scene_root())
+		check("res://t2/stays.tscn" in changed.result.get("reloaded_in_editor", []), "the model is told it was reloaded", changed.get("result"))
+	else:
+		check(not changed.result.has("reloaded_in_editor"), "Godot 4.3: open scenes are not reloaded (unsaved edits cannot be told apart)", changed.get("result"))
 	var project_text := FileAccess.get_file_as_string("res://project.godot")
 	_store("res://t2/project_original.txt", project_text)
 	_store("res://t2/project_changed.txt", project_text + "\n[dradron_test]\n\ndisk_sync=\"yes\"\n")
@@ -557,52 +566,53 @@ func _test_build() -> void:
 	check(not FileAccess.get_file_as_string("res://project.godot").contains("dradron_test"), "project.godot stays as the command left it")
 	var idle: Dictionary = await t("run_shell_command", {"command": "echo nothing"})
 	check(not idle.result.has("reloaded_in_editor"), "nothing is reloaded when nothing changed", idle.get("result"))
-	# What Godot does when its window gets focus again: no "modified outside Godot" question.
-	check(not await _focus_asks_about_disk(), "coming back to the editor asks nothing after the commands")
-	# Control: a change Dradron did not make is still noticed by Godot (the check works).
-	await plugin.get_tree().create_timer(1.1).timeout
-	_store("res://t2/stays.tscn", "[gd_scene format=3]\n\n[node name=\"ChangedBehindTheEditor\" type=\"Node2D\"]\n")
-	check(await _focus_asks_about_disk(), "a change made behind Dradron's back is still asked about")
-	EditorInterface.reload_scene_from_path("res://t2/stays.tscn")
 	var DS: Script = ToolExecutorScript.DiskSync
-	# Godot asks while a tool is still changing files: closed, sync follows when the tool ends.
-	await plugin.get_tree().create_timer(1.1).timeout
-	_store("res://t2/stays.tscn", "[gd_scene format=3]
+	if modern:
+		# What Godot does when its window gets focus again: no "modified outside Godot" question.
+		check(not await _focus_asks_about_disk(), "coming back to the editor asks nothing after the commands")
+		# Control: a change Dradron did not make is still noticed by Godot (the check works).
+		await plugin.get_tree().create_timer(1.1).timeout
+		_store("res://t2/stays.tscn", "[gd_scene format=3]\n\n[node name=\"ChangedBehindTheEditor\" type=\"Node2D\"]\n")
+		check(await _focus_asks_about_disk(), "a change made behind Dradron's back is still asked about")
+		EditorInterface.reload_scene_from_path("res://t2/stays.tscn")
+		# Godot asks while a tool is still changing files: closed, sync follows when the tool ends.
+		await plugin.get_tree().create_timer(1.1).timeout
+		_store("res://t2/stays.tscn", "[gd_scene format=3]
 
-[node name=\"MidTool\" type=\"Node2D\"]
-")
-	DS.tools_running = 1
-	check(await _focus_asks_about_disk(false), "control: Godot asks about a file a running tool changed")
-	check(DS.tidy_dialog() and not DS.disk_dialog().visible, "that question is closed while the tool runs")
-	DS.tools_running = 0
-	# Godot left its dialog open with an empty list after the files were back in step.
-	check(await _focus_asks_about_disk(false), "control: asked again once no tool runs")
-	EditorInterface.reload_scene_from_path("res://t2/stays.tscn")
-	DS.known_times.erase("res://t2/stays.tscn")
-	EditorInterface.get_base_control().get_parent().notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN)
-	await plugin.get_tree().process_frame
-	var dlg: ConfirmationDialog = DS.disk_dialog()
-	var tree: Tree = dlg.find_children("*", "Tree", true, false)[0]
-	check(dlg.visible and tree.get_root().get_child_count() == 0, "control: Godot keeps showing the dialog with an empty list")
-	plugin.notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN)
-	await plugin.get_tree().create_timer(0.6).timeout
-	check(not dlg.visible, "the empty dialog is closed when the editor gets focus")
-	# Godot asked about project.godot during a tool; when the tool's changes are loaded, the
-	# question goes away instead of listing files that are already in step.
-	var before: Dictionary = DS.snapshot()
-	await plugin.get_tree().create_timer(1.1).timeout
-	_store("res://project.godot", FileAccess.get_file_as_string("res://project.godot") + "
-[dradron_test]
-
-mid_tool=1
-")
-	check(await _focus_asks_about_disk(false), "control: Godot asks about project.godot")
-	DS.sync(before)
-	for i in 3:
+	[node name=\"MidTool\" type=\"Node2D\"]
+	")
+		DS.tools_running = 1
+		check(await _focus_asks_about_disk(false), "control: Godot asks about a file a running tool changed")
+		check(DS.tidy_dialog() and not DS.disk_dialog().visible, "that question is closed while the tool runs")
+		DS.tools_running = 0
+		# Godot left its dialog open with an empty list after the files were back in step.
+		check(await _focus_asks_about_disk(false), "control: asked again once no tool runs")
+		EditorInterface.reload_scene_from_path("res://t2/stays.tscn")
+		DS.known_times.erase("res://t2/stays.tscn")
+		EditorInterface.get_base_control().get_parent().notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN)
 		await plugin.get_tree().process_frame
-	check(not dlg.visible and ProjectSettings.get_setting("dradron_test/mid_tool", 0) == 1, "after the tool, the change is loaded and the question closed")
-	ProjectSettings.set_setting("dradron_test/mid_tool", null)
-	ProjectSettings.save()
+		var dlg: ConfirmationDialog = DS.disk_dialog()
+		var tree: Tree = dlg.find_children("*", "Tree", true, false)[0]
+		check(dlg.visible and tree.get_root().get_child_count() == 0, "control: Godot keeps showing the dialog with an empty list")
+		plugin.notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN)
+		await plugin.get_tree().create_timer(0.6).timeout
+		check(not dlg.visible, "the empty dialog is closed when the editor gets focus")
+		# Godot asked about project.godot during a tool; when the tool's changes are loaded, the
+		# question goes away instead of listing files that are already in step.
+		var before: Dictionary = DS.snapshot()
+		await plugin.get_tree().create_timer(1.1).timeout
+		_store("res://project.godot", FileAccess.get_file_as_string("res://project.godot") + "
+	[dradron_test]
+
+	mid_tool=1
+	")
+		check(await _focus_asks_about_disk(false), "control: Godot asks about project.godot")
+		DS.sync(before)
+		for i in 3:
+			await plugin.get_tree().process_frame
+		check(not dlg.visible and ProjectSettings.get_setting("dradron_test/mid_tool", 0) == 1, "after the tool, the change is loaded and the question closed")
+		ProjectSettings.set_setting("dradron_test/mid_tool", null)
+		ProjectSettings.save()
 	# Open scripts: with "Auto Reload Scripts on External Change" off (as the user has it),
 	# Godot asks about every open script a tool changed. Dradron reloads those tabs itself.
 	var es := EditorInterface.get_editor_settings()
@@ -654,7 +664,8 @@ var version := 3
 	DirAccess.remove_absolute("res://t2/watched_new.txt")
 	for f in ["changed_scene.txt", "project_original.txt", "project_changed.txt"]:
 		DirAccess.remove_absolute("res://t2/" + f)
-	EditorInterface.close_scene()
+	if EditorInterface.has_method("close_scene"):
+		EditorInterface.call("close_scene")
 	DirAccess.remove_absolute("res://t2/stays.tscn")
 	var windowed: Dictionary = await t("run_shell_command", {"command": "\"%s\" --path . res://main.tscn" % OS.get_executable_path()})
 	check(not windowed.ok and str(windowed.error).contains("--headless"), "run_shell_command refuses a windowed Godot", windowed)

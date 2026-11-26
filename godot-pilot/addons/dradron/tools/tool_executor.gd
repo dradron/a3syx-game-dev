@@ -110,15 +110,16 @@ static func close_missing_scene_tabs() -> PackedStringArray:
 	for path in EditorInterface.get_open_scenes():
 		if path.begins_with("res://") and not FileAccess.file_exists(path):
 			gone.append(path)
-	if gone.is_empty():
-		return gone
+	# EditorInterface.close_scene() arrived in Godot 4.4 (called by name so 4.3 still compiles).
+	if gone.is_empty() or not EditorInterface.has_method("close_scene"):
+		return PackedStringArray()
 	var root := EditorInterface.get_edited_scene_root()
 	var current := root.scene_file_path if root != null else ""
 	var closed := PackedStringArray()
 	for path in gone:
 		EditorInterface.open_scene_from_path(path)  # an open scene's tab is selected, even if its file is gone
 		var tab_root := EditorInterface.get_edited_scene_root()
-		if tab_root != null and tab_root.scene_file_path == path and EditorInterface.close_scene() == OK:
+		if tab_root != null and tab_root.scene_file_path == path and EditorInterface.call("close_scene") == OK:
 			closed.append(path)
 	if current != "" and not current in gone:
 		EditorInterface.open_scene_from_path(current)

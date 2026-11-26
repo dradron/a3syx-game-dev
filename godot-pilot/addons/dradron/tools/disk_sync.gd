@@ -25,7 +25,7 @@ static func script_dialog() -> ConfirmationDialog:
 	return _find_disk_dialog(EditorInterface.get_script_editor())
 
 
-## Found by its layout (a list between two labels), since its title is translated.
+## Found by its layout (a list of files with labels), since its title is translated.
 static func _find_disk_dialog(parent: Node) -> ConfirmationDialog:
 	if parent == null:
 		return null
@@ -35,10 +35,24 @@ static func _find_disk_dialog(parent: Node) -> ConfirmationDialog:
 	return null
 
 
+## Godot 4.4+: label, list, label. Godot 4.3: label, label, list in the Script editor, and
+## label, list in the editor's own dialog (also recognised by its "Reload" button, as that
+## shape is common).
 static func _file_list(dialog: Node) -> Tree:
 	for box in dialog.get_children():
-		if box is VBoxContainer and box.get_child_count() == 3 and box.get_child(0) is Label 				and box.get_child(1) is Tree and box.get_child(2) is Label:
-			return box.get_child(1)
+		if not box is VBoxContainer or box.get_child_count() < 2 or box.get_child_count() > 3:
+			continue
+		var tree: Tree = null
+		var labels := 0
+		for c in box.get_children():
+			if c is Tree:
+				tree = c
+			elif c is Label:
+				labels += 1
+		if tree == null or labels != box.get_child_count() - 1:
+			continue
+		if labels == 2 or (dialog as ConfirmationDialog).get_ok_button().text.to_lower().contains("reload"):
+			return tree
 	return null
 
 
