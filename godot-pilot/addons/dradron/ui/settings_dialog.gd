@@ -62,6 +62,7 @@ var _syncing := false
 var _allow_push: CheckBox
 var _web: CheckBox
 var _editor_context: CheckBox
+var _continue_after_limit: CheckBox
 var _max_iter: SpinBox
 var _limit_kb: SpinBox
 var _bridge_enabled: CheckBox
@@ -231,6 +232,10 @@ func _build() -> void:
 	_editor_context.text = "Send a short snapshot of the editor with each message"
 	_editor_context.tooltip_text = "Project, scene tree, selection, open script, game status and recent errors (a few hundred tokens). Saves the model several lookup calls."
 	_row(grid, "Editor state", _editor_context)
+	_continue_after_limit = CheckBox.new()
+	_continue_after_limit.text = "Continue by itself when a usage limit resets"
+	_continue_after_limit.tooltip_text = "When the model's plan or rate limit is reached mid-task, Dradron waits until the limit resets and then continues the task (the computer is kept awake while it waits)."
+	_row(grid, "Usage limits", _continue_after_limit)
 	_web = CheckBox.new()
 	_web.text = "Let Dradron search the web and read pages"
 	_row(perm_grid, "Web access", _web)
@@ -384,6 +389,7 @@ func _load_global() -> void:
 	_style.select(maxi(0, Settings.RESPONSE_STYLES.find(str(Settings.get_value("response_style")))))
 	_web.button_pressed = bool(Settings.get_value("web_access"))
 	_editor_context.button_pressed = bool(Settings.get_value("agent/editor_context"))
+	_continue_after_limit.button_pressed = bool(Settings.get_value("agent/continue_after_limit"))
 	_allow_push.button_pressed = bool(Settings.get_value("git/allow_push"))
 	_font_size.value = int(Settings.get_value("ui/font_size"))
 	_sync_allow_all()
@@ -473,6 +479,7 @@ func _save() -> void:
 	Settings.set_value("response_style", Settings.RESPONSE_STYLES[_style.selected])
 	Settings.set_value("web_access", _web.button_pressed)
 	Settings.set_value("agent/editor_context", _editor_context.button_pressed)
+	Settings.set_value("agent/continue_after_limit", _continue_after_limit.button_pressed)
 	Settings.set_value("git/allow_push", _allow_push.button_pressed)
 	Settings.set_value("ui/font_size", int(_font_size.value))
 	Settings.set_value("max_iterations", int(_max_iter.value))

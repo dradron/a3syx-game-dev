@@ -150,6 +150,8 @@ func send(tree: SceneTree, system: String, messages: Array, tools: Array) -> Dic
 		var res2 := result_error("Stream error (%s): %s" % [state.error_type, state.error], 0, retryable)
 		res2.streamed = state.streamed
 		res2.message = message
+		if state.error_type == "rate_limit_error":
+			res2["limit"] = {"resets_at": reset_time(r.get("headers", {})), "kind": ""}
 		return res2
 	var res3 := result_ok(message, state.stop_reason)
 	if state.stop_reason == "refusal":

@@ -25,6 +25,7 @@ var running := false
 var _pid := -1
 var _exe_name := ""
 var _launch_key := ""  # launch_key() of the running process
+var _rate_limit := {}  # the last rate_limit_event's info in this turn
 var _stdio: FileAccess = null
 var _stderr: FileAccess = null
 var _threads: Array[Thread] = []
@@ -151,6 +152,7 @@ func send_turn(prompt: String, opts: Dictionary, images: Array = []) -> Dictiona
 		if err != "":
 			running = false
 			return {"ok": false, "text": "", "error": err, "cancelled": false}
+	_rate_limit = {}
 	_stdio.store_string(input_line(prompt, images))
 	_stdio.flush()
 	var state := {"text": "", "done": false, "result": {}, "started": Time.get_ticks_msec(), "got_init": false, "blocks": {}}
@@ -167,12 +169,18 @@ func send_turn(prompt: String, opts: Dictionary, images: Array = []) -> Dictiona
 			var stderr_text := "\n".join(PackedStringArray(_take_err_lines())).strip_edges()
 			running = false
 			_cleanup()
-			return {"ok": false, "text": state.text, "error": _explain_exit(stderr_text), "cancelled": false}
+			return _with_limit({"ok": false, "text": state.text, "error": _explain_exit(stderr_text), "cancelled": false}, stderr_text)
 		await tree.process_frame
 	running = false
 	var res: Dictionary = state.result
 	if res.get("is_error", false) or str(res.get("subtype", "success")) != "success":
-		return {"ok": false, "text": state.text, "error": _explain_error(str(res.get("result", res.get("subtype", "error")))), "cancelled": false}
+		var err_text := str(res.get("result", res.get("subtype", "error")))
+		return _with_limit({"ok": false, "text": state.text, "error": _explain_error(err_text), "cancelled": false}, err_text)
+	# Some Claude Code versions report a reached plan limit as the reply text of a "successful"
+	# turn; with the rate limit rejected too, it is a limit, not an answer.
+	var reply := str(res.get("result", ""))
+	if str(_rate_limit.get("status", "")) == "rejected" and not limit_info(reply, {}).is_empty():
+		return _with_limit({"ok": false, "text": "", "error": _explain_error(reply), "cancelled": false}, reply)
 	return {"ok": true, "text": state.text, "error": "", "cancelled": false, "cost_usd": res.get("total_cost_usd", 0.0)}
 
 
@@ -423,7 +431,10 @@ func _handle_line(line: String, state: Dictionary) -> void:
 						state.text += str(delta.get("text", ""))
 						stream_event.emit({"type": "text", "text": str(delta.get("text", ""))})
 		"rate_limit_event":
-			stream_event.emit({"type": "usage", "info": ev.get("rate_limit_info", {})})
+			var info: Variant = ev.get("rate_limit_info", {})
+			if typeof(info) == TYPE_DICTIONARY:
+				_rate_limit = info
+			stream_event.emit({"type": "usage", "info": info})
 		"user":
 			# Results of Claude Code's own tools (web search / fetch) come back as user turns.
 			for c in ev.get("message", {}).get("content", []):
@@ -441,6 +452,37 @@ func _handle_line(line: String, state: Dictionary) -> void:
 			state.result = ev
 			state.done = true
 			session_id = str(ev.get("session_id", session_id))
+
+
+## Adds "limit" ({resets_at, kind}) to a failed turn that ran into the plan's usage limit.
+func _with_limit(result: Dictionary, error_text: String) -> Dictionary:
+	var limit := limit_info(error_text, _rate_limit)
+	if not limit.is_empty():
+		result["limit"] = limit
+	return result
+
+
+## Whether a failed turn hit the plan's usage limit, and when it resets: from the turn's
+## rate_limit_event (status "rejected", resetsAt in Unix seconds), from the error text
+## ("...limit reached|1764000000"), or from the latest rejected window. {} when it is no limit.
+static func limit_info(text: String, info: Dictionary) -> Dictionary:
+	var rejected := str(info.get("status", "")) == "rejected"
+	var t := text.to_lower()
+	var says := t.contains("usage limit") or t.contains("limit reached") or t.contains("hit your limit") 		or t.contains("rate limit") or t.contains("rate_limit") or t.contains("out of extra usage")
+	if not rejected and not says:
+		return {}
+	var at := int(info.get("resetsAt", 0)) if rejected else 0
+	if at <= 0:
+		var m := RegEx.create_from_string("\\|(\\d{9,11})").search(text)
+		if m != null:
+			at = m.get_string(1).to_int()
+	if at <= 0:
+		var windows: Variant = info.get("unifiedWindows", {})
+		if typeof(windows) == TYPE_DICTIONARY:
+			for w: Variant in windows.values():
+				if typeof(w) == TYPE_DICTIONARY and str(w.get("status", "")) == "rejected":
+					at = maxi(at, int(w.get("resetsAt", 0)))
+	return {"resets_at": maxi(at, 0), "kind": str(info.get("rateLimitType", ""))}
 
 
 static func _explain_error(text: String) -> String:

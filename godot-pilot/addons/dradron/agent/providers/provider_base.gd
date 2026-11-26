@@ -90,7 +90,51 @@ static func http_error(status: int, body: String, headers: Dictionary) -> Dictio
 		401: hint = " Check the API key in Dradron settings."
 		403: hint = " The key may not have access to this model."
 		404: hint = " Check the base URL and model name."
-	return result_error("HTTP %d: %s%s" % [status, detail.left(800), hint], status, retryable, retry_after)
+	var res := result_error("HTTP %d: %s%s" % [status, detail.left(800), hint], status, retryable, retry_after)
+	# A usage or rate limit: the run can continue by itself once it resets. Not for an account
+	# that is out of credit or quota, which waiting does not fix.
+	var no_credit := RegEx.create_from_string("(?i)insufficient_quota|billing|credit balance|payment").search(detail) != null
+	if status == 429 and not no_credit:
+		res["limit"] = {"resets_at": reset_time(headers), "kind": ""}
+	return res
+
+
+## When a rate limit resets (Unix time), from the response headers: retry-after (seconds),
+## retry-after-ms, Anthropic's anthropic-ratelimit-*-reset (RFC 3339) and OpenAI-style
+## x-ratelimit-reset-* ("1s", "6m0s", "1h2m3.5s"). The latest one wins; 0 when none is given.
+static func reset_time(headers: Dictionary, now: float = -1.0) -> int:
+	if now < 0.0:
+		now = Time.get_unix_time_from_system()
+	var wait := 0.0
+	for key: String in headers:
+		var v := str(headers[key]).strip_edges()
+		if key == "retry-after" and v.is_valid_float():
+			wait = maxf(wait, v.to_float())
+		elif key == "retry-after-ms" and v.is_valid_float():
+			wait = maxf(wait, v.to_float() / 1000.0)
+		elif key.begins_with("anthropic-ratelimit-") and key.ends_with("-reset"):
+			var stamp := v.get_slice(".", 0).trim_suffix("Z").replace(" ", "T")
+			var at := Time.get_unix_time_from_datetime_string(stamp)
+			if at > 0:
+				wait = maxf(wait, at - now)
+		elif key.begins_with("x-ratelimit-reset"):
+			wait = maxf(wait, duration_seconds(v))
+	return int(ceil(now + wait)) if wait > 0.0 else 0
+
+
+## "1h2m3.5s" / "6m0s" / "250ms" / "20" -> seconds.
+static func duration_seconds(text: String) -> float:
+	if text.is_valid_float():
+		return text.to_float()
+	var total := 0.0
+	for m in RegEx.create_from_string("([0-9.]+)(ms|h|m|s)").search_all(text):
+		var n := m.get_string(1).to_float()
+		match m.get_string(2):
+			"h": total += n * 3600.0
+			"m": total += n * 60.0
+			"s": total += n
+			"ms": total += n / 1000.0
+	return total
 
 
 # ---------------------------------------------------------------- HTTP

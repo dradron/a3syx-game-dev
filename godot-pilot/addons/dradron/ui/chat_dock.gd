@@ -189,6 +189,8 @@ func shutdown() -> void:
 			_exit_kind = "closed"
 		_save_chat()
 		agent.shutdown()
+	_limit_serial += 1  # stops the countdown; the wait itself stays saved with the chat
+	_set_keep_awake(false)
 	for card in _cards.values():
 		if is_instance_valid(card) and card.is_awaiting():
 			card.resolve("reject")
@@ -1503,6 +1505,7 @@ func _set_running(on: bool) -> void:
 	if on and not _busy:
 		_run_serial += 1
 	_busy = on
+	_update_keep_awake.call_deferred()  # after agent.running has changed too
 	_model_select.disabled = on
 	_new_btn.disabled = on
 	_history_btn.disabled = on
@@ -1731,6 +1734,13 @@ func _on_finished(reason: String) -> void:
 	elif reason == "error":
 		_messages.add_action_notice("The request failed.", "Retry", _continue_run)
 	_set_running(false)
+	if reason == "usage_limit":
+		_start_limit_wait(agent.usage_limit)
+	else:
+		_limit_hits = 0
+		if _queue.is_empty():
+			_unattended = false
+	_update_keep_awake()
 	_save_chat()
 	_refresh_models()
 	# A long live session keeps at most MAX_TURNS drawn; older turns reload on scroll-up.
@@ -1795,9 +1805,13 @@ func _after_run_queue(reason: String) -> void:
 		_send.call_deferred("", [], next)
 
 
-func _refresh_queue() -> void:
+## Redraws the queued messages. `changed`: the queue itself changed, so the chat is saved
+## (queued messages survive a restart); not when a chat is merely opened.
+func _refresh_queue(changed: bool = true) -> void:
 	if _queue_box == null:
 		return
+	if changed:
+		_save_chat_soon()
 	for c in _queue_box.get_children():
 		_queue_box.remove_child(c)
 		c.queue_free()
@@ -1891,6 +1905,7 @@ func _show_run_summary(run: Dictionary, view: MessageView = null) -> void:
 		"cancelled": "Stopped after %s",
 		"error": "Failed after %s",
 		"limit": "Paused at the step limit after %s",
+		"usage_limit": "Paused at a usage limit after %s",
 		"refusal": "Declined after %s",
 	}.get(reason, "Finished in %s") % took
 	var tokens := int(run.get("tokens", 0))
@@ -2197,13 +2212,17 @@ func _new_chat() -> void:
 	_bubble = null
 	_live_text = ""
 	_auto_resumes = 0
+	_clear_limit_wait()
+	_limit_hits = 0
+	_unattended = false
+	_update_keep_awake()
 	_queue.clear()
 	_send_now = {}
 	_render_from = 0
 	_render_to = -1
 	_earlier_note = null
 	_window_gen += 1
-	_refresh_queue()
+	_refresh_queue(false)
 	_chat_id = Time.get_datetime_string_from_system(false, false).replace(":", "-").replace("T", "_") + "_%d" % (randi() % 1000)
 	_chat_title = ""
 	_update_placeholder()
@@ -2265,6 +2284,9 @@ func _save_chat() -> void:
 			data["claude_code_process"] = proc
 	if not _queue.is_empty():
 		data["queue"] = saved_queue(_queue)
+	if not _limit_wait.is_empty():
+		data["limit_wait"] = {"until": _limit_wait.until, "kind": _limit_wait.kind, "known": _limit_wait.known}
+		data["limit_hits"] = _limit_hits
 	if _prompt != null and _prompt.text.strip_edges() != "":
 		data["draft"] = _prompt.text
 	var f := FileAccess.open(CHAT_DIR.path_join(_chat_id + ".json"), FileAccess.WRITE)
@@ -2400,10 +2422,18 @@ func _load_chat_file(path: String, on_start: bool = false) -> bool:
 	_lazy_armed_at = Time.get_ticks_msec() + 600
 	_show_latest()
 	_queue.assign(restored_queue(data.get("queue", [])))
-	_refresh_queue()
+	_refresh_queue(false)
 	if on_start and str(data.get("draft", "")) != "" and _prompt.text == "":
 		_prompt.text = str(data.draft)
-	if interrupted or repaired:
+	var wait: Variant = data.get("limit_wait")
+	if typeof(wait) == TYPE_DICTIONARY and not interrupted:
+		# Still waiting for a usage limit to reset (Godot was closed or the chat switched).
+		_limit_hits = int(data.get("limit_hits", 1))
+		if bool(Settings.get_value("agent/continue_after_limit")):
+			_arm_limit_wait(int(wait.get("until", 0)), str(wait.get("kind", "")), bool(wait.get("known", true)))
+		else:
+			_messages.add_action_notice("This task stopped at a usage limit.", "Continue", _continue_run, true)
+	elif interrupted or repaired:
 		_auto_resumes = int(data.get("auto_resumes", 0))
 		_offer_resume(str(data.get("exit", "")), on_start and interrupted)
 	_update_placeholder()
@@ -2509,6 +2539,172 @@ func _resume_run(exit_kind: String) -> void:
 			_send("Godot was closed while you were working on this and has been opened again. Check what your last step did, then continue where you left off.")
 		_:
 			_send("Godot crashed while you were working on this, and the editor has been restarted. Files saved to disk are as they were; anything not saved is gone. Check what your last step did, then continue where you left off.")
+
+
+# ---------------------------------------------------------------- usage limits
+
+## A task stopped at the model's usage or rate limit (a Claude plan window, an API rate limit,
+## a cloud quota) waits for the limit to reset and then continues by itself:
+## {chat, until (Unix time), kind, known (false: no reset time was given, so it is a retry)}.
+## Saved with the chat, so the wait survives switching chats or restarting Godot.
+var _limit_wait := {}
+var _limit_row: Control = null
+var _limit_serial := 0
+## Limits hit in a row with no other run ending in between; past MAX_LIMIT_WAITS the task waits
+## for Continue instead (e.g. a weekly limit that keeps answering "not yet").
+var _limit_hits := 0
+const MAX_LIMIT_WAITS := 12
+## Continue this long after the reported reset (clocks and limit windows are not exact).
+const LIMIT_MARGIN_S := 60
+## With no reset time given, try again after this long, doubling up to LIMIT_POLL_MAX_S.
+const LIMIT_POLL_S := 15 * 60
+const LIMIT_POLL_MAX_S := 60 * 60
+## The run was started by Dradron itself (after a limit), with nobody at the computer: it is
+## kept awake until the task and its queued messages are done.
+var _unattended := false
+var _kept_awake := false
+var _screen_was_kept_on := false
+
+
+func _start_limit_wait(limit: Dictionary) -> void:
+	_clear_limit_wait()
+	_limit_hits += 1
+	if not bool(Settings.get_value("agent/continue_after_limit")):
+		_messages.add_action_notice("The usage limit was reached. Continue when it has reset.", "Continue", _continue_run, true)
+		return
+	if _limit_hits > MAX_LIMIT_WAITS:
+		_messages.add_action_notice("The usage limit was still reached after %d tries, so Dradron stopped waiting." % MAX_LIMIT_WAITS, "Continue", _continue_run, true)
+		_limit_hits = 0
+		_unattended = false
+		return
+	var now := int(Time.get_unix_time_from_system())
+	var at := int(limit.get("resets_at", 0))
+	if at > now:
+		_arm_limit_wait(at + LIMIT_MARGIN_S, str(limit.get("kind", "")), true)
+	else:
+		# No reset time (or one already past): try again later, waiting longer each time.
+		var wait := mini(LIMIT_POLL_S * int(pow(2, mini(_limit_hits - 1, 4))), LIMIT_POLL_MAX_S)
+		_arm_limit_wait(now + wait, str(limit.get("kind", "")), false)
+
+
+func _arm_limit_wait(until: int, kind: String, known: bool) -> void:
+	_clear_limit_wait()
+	_limit_wait = {"chat": _chat_id, "until": until, "kind": kind, "known": known}
+	_limit_serial += 1
+	_limit_row = _messages.add_choice_notice(_limit_text(), [["Continue now", _limit_continue_now], ["Don't wait", _limit_cancel]], true)
+	_update_keep_awake()
+	_scroll_to_end()
+	get_tree().create_timer(1.0).timeout.connect(_limit_tick.bind(_limit_serial))
+
+
+## Ends the wait without continuing (the notice stays, without its buttons).
+func _clear_limit_wait() -> void:
+	_limit_serial += 1
+	if _limit_row != null and is_instance_valid(_limit_row):
+		_messages.remove_notice_button(_limit_row)
+	_limit_row = null
+	_limit_wait = {}
+
+
+func _limit_tick(serial: int) -> void:
+	if serial != _limit_serial or _limit_wait.is_empty():
+		return
+	if agent.running or _limit_wait.chat != _chat_id:
+		# A message was sent meanwhile (someone is at the computer), or another chat is open.
+		_clear_limit_wait()
+		_update_keep_awake()
+		return
+	var left := int(_limit_wait.until) - int(Time.get_unix_time_from_system())
+	var scanning := EditorInterface.get_resource_filesystem().is_scanning()
+	if left > 0 or scanning:
+		_messages.set_notice_text(_limit_row, _limit_text(), true)
+		get_tree().create_timer(1.0).timeout.connect(_limit_tick.bind(serial))
+		return
+	_limit_continue()
+
+
+func _limit_continue_now() -> void:
+	_limit_row = null  # its buttons are gone already
+	_limit_continue()
+
+
+func _limit_cancel() -> void:
+	_limit_row = null
+	_limit_wait = {}
+	_limit_serial += 1
+	_limit_hits = 0
+	_unattended = false
+	_update_keep_awake()
+	_messages.add_action_notice("Not waiting for the limit.", "Continue", _continue_run)
+	_save_chat()
+
+
+func _limit_continue() -> void:
+	var row := _limit_row
+	_clear_limit_wait()
+	if row != null and is_instance_valid(row):
+		_messages.set_notice_text(row, "The usage limit has reset: continuing the task.", true)
+	if agent.running:
+		return
+	_unattended = true
+	_send("The usage limit has reset. Continue where you left off.")
+	_update_keep_awake()
+
+
+## The countdown line, e.g. "Usage limit reached (5-hour window). Continuing by itself at
+## 3:05 PM, in 1 h 12 min. The computer stays awake until then."
+func _limit_text() -> String:
+	if _limit_wait.is_empty():
+		return ""
+	var now := int(Time.get_unix_time_from_system())
+	var until := int(_limit_wait.until)
+	var kind := str(_limit_wait.kind).replace("_", " ").replace("five hour", "5-hour").replace("seven day", "weekly")
+	var what := "Usage limit reached" + (" (%s limit)" % kind if kind != "" else "") + "."
+	var when := "%s, in %s" % [clock_time(until, now), wait_text(until - now)] if until > now else "now"
+	if bool(_limit_wait.known):
+		return "%s Continuing by itself when it resets at %s. The computer stays awake until then." % [what, when]
+	return "%s The reset time was not given, so Dradron tries again at %s. The computer stays awake until then." % [what, when]
+
+
+## "3:05 PM", or "Mon 3:05 PM" when it is not within the next 20 hours (local time).
+static func clock_time(unix: int, now: int) -> String:
+	var bias := int(Time.get_time_zone_from_system().get("bias", 0)) * 60
+	var d := Time.get_datetime_dict_from_unix_time(unix + bias)
+	var hour := int(d.hour) % 12
+	var text := "%d:%02d %s" % [12 if hour == 0 else hour, int(d.minute), "PM" if int(d.hour) >= 12 else "AM"]
+	if unix - now > 20 * 3600:
+		text = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][int(d.weekday)] + " " + text
+	return text
+
+
+## 75 -> "2 min", 4500 -> "1 h 15 min", 200000 -> "2 d 7 h".
+static func wait_text(seconds: int) -> String:
+	if seconds < 60:
+		return "less than a minute"
+	var m := (seconds + 59) / 60
+	if m < 60:
+		return "%d min" % m
+	var h := m / 60
+	if h < 24:
+		return "%d h %d min" % [h, m % 60] if m % 60 > 0 else "%d h" % h
+	return "%d d %d h" % [h / 24, h % 24] if h % 24 > 0 else "%d d" % (h / 24)
+
+
+## Keeps the computer from sleeping while a limit wait is pending or an unattended run is
+## going: a sleeping computer would neither notice the reset nor finish the task.
+func _update_keep_awake() -> void:
+	_set_keep_awake(not _limit_wait.is_empty() or (_unattended and agent != null and agent.running))
+
+
+func _set_keep_awake(on: bool) -> void:
+	if on == _kept_awake:
+		return
+	if on:
+		_screen_was_kept_on = DisplayServer.screen_is_kept_on()
+		DisplayServer.screen_set_keep_on(true)
+	else:
+		DisplayServer.screen_set_keep_on(_screen_was_kept_on)
+	_kept_awake = on
 
 
 ## A chat saved mid-task can end with tool calls that never got results; the API rejects

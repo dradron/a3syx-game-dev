@@ -8,6 +8,7 @@
 //   "make a sprite"  -> turn 1: tool call add_node(Sprite2D "MockSprite"); turn 2: final text
 //   "slow"           -> streams text slowly (for cancel tests)
 //   "rate limit"     -> first request answers 429 with retry-after: 1, then a normal reply
+//   "usage limit"    -> first request answers 429 resetting in 2 minutes (a long limit), then a normal reply
 //   "screenshot"     -> tool call capture_viewport; checks the image is sent back correctly
 // The server validates every request body and answers HTTP 400 with the reason if the
 // client sent something malformed, so protocol mistakes fail the Godot test.
@@ -17,7 +18,7 @@ import http from "node:http";
 const SIGNATURE = "sig-mock-123";
 
 export function startMockServer(port = 0) {
-  const state = { rateLimited: new Set(), requests: [] };
+  const state = { rateLimited: new Set(), usageLimited: new Set(), requests: [] };
   const server = http.createServer((req, res) => {
     let body = "";
     req.on("data", (c) => (body += c));
@@ -121,6 +122,11 @@ async function anthropic(req, res, body, state) {
   const err = validateAnthropic(req, body);
   if (err) return fail(res, 400, err);
   const firstUser = body.messages[0].content.filter((b) => b.type === "text").map((b) => b.text).join(" ");
+  if (firstUser.toLowerCase().includes("usage limit") && !state.usageLimited.has("anthropic")) {
+    state.usageLimited.add("anthropic");
+    res.writeHead(429, { "content-type": "application/json", "retry-after": "120" });
+    return res.end(JSON.stringify({ type: "error", error: { type: "rate_limit_error", message: "usage limit reached" } }));
+  }
   if (firstUser.toLowerCase().includes("rate limit") && !state.rateLimited.has("anthropic")) {
     state.rateLimited.add("anthropic");
     res.writeHead(429, { "content-type": "application/json", "retry-after": "1" });

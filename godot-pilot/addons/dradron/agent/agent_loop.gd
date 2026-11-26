@@ -12,6 +12,8 @@ const ClaudeCodeSession = preload("claude_code_session.gd")
 const ContextBuilder = preload("context_builder.gd")
 
 const MAX_RETRIES := 5
+## A rate limit resetting later than this is not retried inside the run (see _send_with_retry).
+const LONG_LIMIT_S := 90
 
 ## Appended to the system prompt according to the "Replies" setting.
 const STYLE_CONCISE := """
@@ -38,7 +40,7 @@ signal tool_call_streaming(id: String, tool_name: String)
 signal tool_call_ready(call: Dictionary)           # {id, name, input}
 signal tool_call_result(id: String, result: Dictionary)
 signal notice(text: String, is_error: bool)
-signal finished(reason: String)                    # "done" | "cancelled" | "error" | "limit" | "refusal"
+signal finished(reason: String)                    # "done" | "cancelled" | "error" | "limit" | "refusal" | "usage_limit"
 signal history_changed()
 signal model_used(model: String)                   # the exact model answering the current reply
 signal output_tokens(total: int, estimated: bool)  # output tokens so far in this user turn
@@ -54,6 +56,9 @@ var plugin: EditorPlugin
 var claude_code: ClaudeCodeSession = ClaudeCodeSession.new()
 ## Latest plan usage reported by Claude Code (five-hour / weekly windows), for the UI.
 var subscription_usage: Dictionary = {}
+## Set when the last run stopped at a usage or rate limit: {resets_at (Unix time, 0 if not
+## known), kind}. The dock waits for it and continues the task (reason "usage_limit").
+var usage_limit: Dictionary = {}
 
 var _provider: RefCounted = null
 var _tok_done := 0      # tokens of finished replies in this turn
@@ -142,6 +147,7 @@ func run(content: Array) -> void:
 		return
 	running = true
 	_cancel = false
+	usage_limit = {}
 	_tok_done = 0
 	_tok_reply = 0
 	_tok_chars = 0
@@ -194,6 +200,9 @@ func run(content: Array) -> void:
 		if not resp.ok:
 			notice.emit(resp.error, true)
 			reason = "error"
+			if typeof(resp.get("limit")) == TYPE_DICTIONARY:
+				usage_limit = resp.limit
+				reason = "usage_limit"
 			break
 		var msg: Dictionary = resp.message
 		if str(msg.get("model", "")) == "":
@@ -302,6 +311,9 @@ func _run_claude_code(content: Array) -> void:
 	elif not r.ok:
 		notice.emit(str(r.error), true)
 		reason = "error"
+		if typeof(r.get("limit")) == TYPE_DICTIONARY:
+			usage_limit = r.limit
+			reason = "usage_limit"
 	_end(reason)
 
 
@@ -352,6 +364,10 @@ func _send_with_retry() -> Dictionary:
 	for attempt in MAX_RETRIES + 1:
 		resp = await _send_watched(messages, tools)
 		if resp.ok or _cancel or resp.get("cancelled", false) or not resp.retryable or resp.get("streamed", false):
+			return resp
+		# A limit that resets later than a short retry would wait: end the run, the dock waits
+		# for the reset (it can be hours) and then continues the task.
+		if typeof(resp.get("limit")) == TYPE_DICTIONARY and int(resp.limit.get("resets_at", 0)) - Time.get_unix_time_from_system() > LONG_LIMIT_S:
 			return resp
 		if attempt == MAX_RETRIES:
 			break

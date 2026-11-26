@@ -244,6 +244,41 @@ func add_action_notice(text: String, button_text: String, action: Callable, is_e
 	var label := Widgets.rich(("[color=#ff8a8a]%s[/color]" if is_error else "[color=#9aa3b2]%s[/color]") % escape_bbcode(text), _scale)
 	label.add_theme_font_size_override("normal_font_size", int(12 * _scale))
 	box.add_child(label)
+	var b := _notice_button(button_text)
+	var on_press := func() -> void:
+		b.queue_free()
+		action.call()
+	b.pressed.connect(on_press)
+	box.add_child(b)
+	_append(box)
+	return box
+
+
+## A notice with several buttons, `choices` = [[text, callable], ...]. Pressing one removes all
+## of them. Returns the row (set_notice_text and remove_notice_button work on it).
+func add_choice_notice(text: String, choices: Array, is_error: bool = false) -> Control:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", int(4 * _scale))
+	box.set_meta("tl_color", TL_STATUS.failed if is_error else TL_DIM)
+	var label := Widgets.rich(("[color=#ff8a8a]%s[/color]" if is_error else "[color=#9aa3b2]%s[/color]") % escape_bbcode(text), _scale)
+	label.add_theme_font_size_override("normal_font_size", int(12 * _scale))
+	box.add_child(label)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", int(6 * _scale))
+	for choice: Array in choices:
+		var b := _notice_button(str(choice[0]))
+		var action: Callable = choice[1]
+		var on_press := func() -> void:
+			row.queue_free()
+			action.call()
+		b.pressed.connect(on_press)
+		row.add_child(b)
+	box.add_child(row)
+	_append(box)
+	return box
+
+
+func _notice_button(button_text: String) -> Button:
 	var b := Button.new()
 	b.text = button_text
 	b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
@@ -263,13 +298,7 @@ func add_action_notice(text: String, button_text: String, action: Callable, is_e
 	b.add_theme_stylebox_override("hover", hover)
 	b.add_theme_stylebox_override("pressed", hover)
 	b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-	var on_press := func() -> void:
-		b.queue_free()
-		action.call()
-	b.pressed.connect(on_press)
-	box.add_child(b)
-	_append(box)
-	return box
+	return b
 
 
 ## Changes the text of a row made by add_action_notice (e.g. a countdown).

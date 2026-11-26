@@ -58,6 +58,7 @@ func run(p: EditorPlugin) -> void:
 	await _test_watchdog()
 	await _test_provider_switch_routing()
 	await _test_dead_run_recovery()
+	await _test_usage_limit_wait()
 	await _test_continue_and_update_guard()
 	await _test_long_message_collapse()
 	await _test_fix_errors_flow()
@@ -1197,6 +1198,97 @@ func _test_provider_switch_routing() -> void:
 	server.stop()
 	Settings.set_value("provider", keep_provider)
 	dock._new_chat()
+
+
+func _last_user_text(dock: Control) -> String:
+	var last := ""
+	for m in dock.agent.history:
+		if m.role == "user" and typeof(m.content) == TYPE_ARRAY and not m.content.is_empty() and m.content[0].get("type") == "text":
+			last = str(m.content[0].text)
+	return last
+
+
+func _test_usage_limit_wait() -> void:
+	print("
+-- waiting for a usage limit to reset, then continuing")
+	# Reset times from each kind of provider.
+	var t0 := 1800000000.0
+	check(Anthropic.reset_time({"retry-after": "120"}, t0) == 1800000120, "retry-after seconds")
+	check(Anthropic.reset_time({"x-ratelimit-reset-requests": "1m30s", "x-ratelimit-reset-tokens": "6m0s"}, t0) == 1800000360, "OpenAI-style resets, the latest wins")
+	var iso := Time.get_datetime_string_from_unix_time(1800000600) + "Z"
+	check(Anthropic.reset_time({"anthropic-ratelimit-tokens-reset": iso}, t0) == 1800000600, "Anthropic RFC 3339 reset", iso)
+	check(Anthropic.reset_time({"content-type": "application/json"}, t0) == 0, "no reset header: unknown")
+	check(Anthropic.http_error(429, "{\"error\":{\"message\":\"slow down\"}}", {"retry-after": "60"}).has("limit"), "HTTP 429 is a limit")
+	check(not Anthropic.http_error(429, "{\"error\":{\"type\":\"insufficient_quota\",\"message\":\"check your plan and billing details\"}}", {}).has("limit"), "out of credit is not waited for")
+	check(not Anthropic.http_error(500, "boom", {}).has("limit"), "server errors are not limits")
+	var info := {"status": "rejected", "resetsAt": 1800003600, "rateLimitType": "five_hour"}
+	var lim: Dictionary = ClaudeCodeSessionScript.limit_info("Claude AI usage limit reached", info)
+	check(lim.get("resets_at") == 1800003600 and lim.get("kind") == "five_hour", "Claude plan limit and its reset time", lim)
+	check(ClaudeCodeSessionScript.limit_info("Claude AI usage limit reached|1800007200", {}).get("resets_at") == 1800007200, "reset time from the error text")
+	check(ClaudeCodeSessionScript.limit_info("You've hit your limit", {"status": "allowed", "unifiedWindows": {"seven_day": {"status": "rejected", "resetsAt": 1800090000}}}).get("resets_at") == 1800090000, "reset time from the rejected window")
+	check(ClaudeCodeSessionScript.limit_info("Tool failed", {"status": "allowed"}).is_empty(), "other errors are not limits")
+	var dock: Control = plugin.dock
+	check(dock.wait_text(4500) == "1 h 15 min" and dock.wait_text(30) == "less than a minute" and dock.wait_text(200000) == "2 d 7 h", "readable wait times")
+	var kept_before := DisplayServer.screen_is_kept_on()
+	# A run that hits a long limit waits for the reset; queued messages wait with it.
+	Settings.set_value("provider", "anthropic")
+	Settings.set_value("agent/continue_after_limit", true)
+	dock._new_chat()
+	dock._send("usage limit test")
+	await plugin.get_tree().process_frame
+	await _wait_idle(dock)
+	check(not dock._limit_wait.is_empty() and dock._limit_wait.get("known", false), "the run stopped at the limit and waits", dock._limit_wait)
+	var left := int(dock._limit_wait.get("until", 0)) - int(Time.get_unix_time_from_system())
+	check(left > 150 and left <= 181, "until the reset plus a minute", left)
+	check(_buttons(dock, "Continue now").size() == 1 and _buttons(dock, "Don't wait").size() == 1, "with Continue now and Don't wait")
+	check(dock._kept_awake, "the computer is kept awake while waiting")
+	dock._enqueue("then say hi")
+	check(dock._queue.size() == 1, "a message queued during the wait waits too")
+	await plugin.get_tree().process_frame  # the queue is saved with the chat
+	var path := "user://dradron/chats/%s.json" % dock._chat_id
+	var saved: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	check(typeof(saved) == TYPE_DICTIONARY and saved.has("limit_wait") and not saved.in_progress, "the wait is saved with the chat")
+	# As after restarting Godot: the chat reopens still waiting.
+	dock._load_chat_file(path, true)
+	check(not dock._limit_wait.is_empty() and _buttons(dock, "Continue now").size() == 1 and dock._queue.size() == 1, "after reopening it still waits, with the queue")
+	check(_buttons(dock, "Don't continue").is_empty(), "no crash-resume countdown at the same time")
+	# Fast-forward to the reset: it continues by itself, then sends the queued message.
+	dock._limit_wait["until"] = int(Time.get_unix_time_from_system()) - 1
+	var deadline := Time.get_ticks_msec() + 15000
+	while not dock.agent.running and Time.get_ticks_msec() < deadline:
+		await plugin.get_tree().create_timer(0.1).timeout
+	check(dock.agent.running and _last_user_text(dock).contains("usage limit has reset"), "it continued by itself at the reset", _last_user_text(dock))
+	check(dock._kept_awake, "kept awake while the task runs unattended")
+	await _wait_idle(dock)
+	deadline = Time.get_ticks_msec() + 15000
+	while (dock.agent.running or not _last_user_text(dock).contains("then say hi")) and Time.get_ticks_msec() < deadline:
+		await plugin.get_tree().create_timer(0.1).timeout
+	await _wait_idle(dock)
+	check(_last_user_text(dock).contains("then say hi") and dock._queue.is_empty(), "the queued message was sent after the task continued", _last_user_text(dock))
+	await plugin.get_tree().process_frame
+	check(dock._limit_wait.is_empty() and not dock._kept_awake and DisplayServer.screen_is_kept_on() == kept_before, "afterwards the computer may sleep again")
+	# Don't wait, the setting off, an unknown reset time and giving up.
+	dock._new_chat()
+	dock._start_limit_wait({"resets_at": int(Time.get_unix_time_from_system()) + 3600, "kind": "five_hour"})
+	check(dock._limit_text().contains("5-hour limit") and dock._limit_text().contains("in 1 h"), "the notice names the limit and the time", dock._limit_text())
+	var dont: Array = _buttons(dock, "Don't wait")
+	if dont.size() == 1:
+		(dont[0] as Button).pressed.emit()
+	check(dock._limit_wait.is_empty() and _buttons(dock, "Continue").size() == 1 and not dock._kept_awake, "Don't wait stops waiting and offers Continue")
+	Settings.set_value("agent/continue_after_limit", false)
+	dock._limit_hits = 0
+	dock._start_limit_wait({"resets_at": int(Time.get_unix_time_from_system()) + 3600, "kind": ""})
+	check(dock._limit_wait.is_empty(), "with the setting off it does not wait")
+	Settings.set_value("agent/continue_after_limit", true)
+	dock._limit_hits = 0
+	dock._start_limit_wait({"resets_at": 0, "kind": ""})
+	var poll := int(dock._limit_wait.get("until", 0)) - int(Time.get_unix_time_from_system())
+	check(not dock._limit_wait.get("known", true) and poll > 880 and poll <= 900, "no reset time: tries again in 15 minutes", poll)
+	dock._limit_hits = dock.MAX_LIMIT_WAITS
+	dock._start_limit_wait({"resets_at": 0, "kind": ""})
+	check(dock._limit_wait.is_empty() and _notice_texts(dock).contains("stopped waiting"), "after many tries it stops waiting")
+	dock._new_chat()
+	check(dock._limit_wait.is_empty() and not dock._kept_awake, "a new chat ends the wait")
 
 
 func _test_dead_run_recovery() -> void:
